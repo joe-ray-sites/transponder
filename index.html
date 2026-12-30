@@ -942,6 +942,7 @@ button.row:active { transform: scale(.99); }
 .row-ic .material-symbols-rounded { font-size: 22px; }
 .row-ic--wait { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-primary); }
 .row-ic--wait .material-symbols-rounded { animation: tpSpin 1.6s linear infinite; }
+.row-ic--part { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-primary); }
 .row-ic--act { background: var(--tp-metal); color: var(--tp-metal-on); }
 .row-ic--bad { background: var(--md-sys-color-error); color: var(--md-sys-color-on-primary); }
 .row-text { flex: 1; min-width: 0; }
@@ -988,6 +989,8 @@ button.row:active { transform: scale(.99); }
 .voice-play { width: 44px; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--md-sys-color-primary); }
 .voice[data-on="1"] .voice-play { color: var(--tp-chrome-accent); }
 select.field { -webkit-appearance: none; appearance: none; padding-right: 40px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%235b5648' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 16px center; }
+.plan { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.45; background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-surface); border-radius: 14px; padding: 12px 14px; margin: 0 0 14px; }
+.plan .material-symbols-rounded { color: var(--md-sys-color-primary); font-size: 22px; flex-shrink: 0; }
 .sheet-foot { position: sticky; bottom: calc(-24px - env(safe-area-inset-bottom, 0px)); margin: 4px -18px calc(-24px - env(safe-area-inset-bottom, 0px)); padding: 12px 18px calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--md-sys-color-surface); border-top: 1px solid var(--md-sys-color-outline-variant); }
 .sheet-foot .btn-row .btn { flex: 1 1 0; min-width: 0; padding-left: 8px; padding-right: 8px; letter-spacing: .04em; white-space: nowrap; }
 .words-box { width: 100%; min-height: 46vh; resize: vertical; font-family: var(--font-serif); font-size: 18px; line-height: 1.6; }
@@ -1202,7 +1205,7 @@ html[data-mono="1"] .ltb-fill { display: none; }
 'use strict';
 /* Transponder. Three tabs (Capture, Listen, Library) over one private GitHub repo:
      books.json, items/*.json, photos/*      written here
-     results/*.json, audio/*, voices/*       written by worker/transponder.py, which runs in that repo's workflow
+     results/*.json, audio/*, usage.json     written by worker/transponder.py, which runs in that repo's workflow
    Every localStorage key, database and cache starts with tp: all joe-ray-sites apps share one browser origin. */
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1213,9 +1216,11 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 const fmt = s => { if (!isFinite(s) || s < 0) s = 0; const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = Math.floor(s % 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 const uid = p => p + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
 
-/* Google's 30 prebuilt voices: its own one-word character for each, and the gender its docs list. */
-const VOICES = [['Achernar', 'Soft', 'F'], ['Aoede', 'Breezy', 'F'], ['Autonoe', 'Bright', 'F'], ['Callirrhoe', 'Easy-going', 'F'], ['Despina', 'Smooth', 'F'], ['Erinome', 'Clear', 'F'], ['Gacrux', 'Mature', 'F'], ['Kore', 'Firm', 'F'], ['Laomedeia', 'Upbeat', 'F'], ['Leda', 'Youthful', 'F'], ['Pulcherrima', 'Forward', 'F'], ['Sulafat', 'Warm', 'F'], ['Vindemiatrix', 'Gentle', 'F'], ['Zephyr', 'Bright', 'F'],
-  ['Achird', 'Friendly', 'M'], ['Algenib', 'Gravelly', 'M'], ['Algieba', 'Smooth', 'M'], ['Alnilam', 'Firm', 'M'], ['Charon', 'Informative', 'M'], ['Enceladus', 'Breathy', 'M'], ['Fenrir', 'Excitable', 'M'], ['Iapetus', 'Clear', 'M'], ['Orus', 'Firm', 'M'], ['Puck', 'Upbeat', 'M'], ['Rasalgethi', 'Informative', 'M'], ['Sadachbia', 'Lively', 'M'], ['Sadaltager', 'Knowledgeable', 'M'], ['Schedar', 'Even', 'M'], ['Umbriel', 'Easy-going', 'M'], ['Zubenelgenubi', 'Casual', 'M']];
+/* Google's 30 prebuilt voices: its own one-word character for each, the gender its docs list, and the pitch in Hz measured from its clip.
+   SAMPLE is where Google keeps a short clip of each. They're free to play and use none of the day's requests. */
+const SAMPLE = n => 'https://www.gstatic.com/aistudio/voices/samples/' + n + '.wav';
+const VOICES = [['Achernar', 'Soft', 'F', 211], ['Aoede', 'Breezy', 'F', 186], ['Autonoe', 'Bright', 'F', 186], ['Callirrhoe', 'Easy-going', 'F', 235], ['Despina', 'Smooth', 'F', 250], ['Erinome', 'Clear', 'F', 174], ['Gacrux', 'Mature', 'F', 205], ['Kore', 'Firm', 'F', 250], ['Laomedeia', 'Upbeat', 'F', 190], ['Leda', 'Youthful', 'F', 211], ['Pulcherrima', 'Forward', 'F', 160], ['Sulafat', 'Warm', 'F', 222], ['Vindemiatrix', 'Gentle', 'F', 182], ['Zephyr', 'Bright', 'F', 235],
+  ['Achird', 'Friendly', 'M', 157], ['Algenib', 'Gravelly', 'M', 96], ['Algieba', 'Smooth', 'M', 101], ['Alnilam', 'Firm', 'M', 133], ['Charon', 'Informative', 'M', 178], ['Enceladus', 'Breathy', 'M', 136], ['Fenrir', 'Excitable', 'M', 145], ['Iapetus', 'Clear', 'M', 163], ['Orus', 'Firm', 'M', 160], ['Puck', 'Upbeat', 'M', 107], ['Rasalgethi', 'Informative', 'M', 167], ['Sadachbia', 'Lively', 'M', 200], ['Sadaltager', 'Knowledgeable', 'M', 145], ['Schedar', 'Even', 'M', 125], ['Umbriel', 'Easy-going', 'M', 148], ['Zubenelgenubi', 'Casual', 'M', 178]];
 /* ids shared with worker/transponder.py */
 const DELIVERY = {
   pitch: [['lower', 'Lower'], ['natural', 'As is'], ['higher', 'Higher']],
@@ -1224,7 +1229,7 @@ const DELIVERY = {
 };
 
 /* ── Library state ────────────────────────────────────────────────────── */
-let S = { books: [], items: {}, results: {}, voices: null, vreq: null, oid: null };
+let S = { books: [], items: {}, results: {}, usage: null, oid: null };
 let tray = [];                                   // photos on this device, not sent yet: { id, blob, name, on, wait }
 const cfg = Object.assign({ repo: 'joe-ray-sites/transponder-data', token: '' }, lsGet('tp_sync', {}));
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -1255,7 +1260,7 @@ async function gh(path, opt = {}) {
   e.status = r.status; throw e;
 }
 const inRepo = p => '/repos/' + cfg.repo + p;
-const QUERY = 'query($o:String!,$n:String!){repository(owner:$o,name:$n){ref(qualifiedName:"refs/heads/main"){target{oid}} books:object(expression:"main:books.json"){...on Blob{text}} items:object(expression:"main:items"){...on Tree{entries{name object{...on Blob{text}}}}} results:object(expression:"main:results"){...on Tree{entries{name object{...on Blob{text}}}}} voices:object(expression:"main:voices/index.json"){...on Blob{text}} vreq:object(expression:"main:voices/request.json"){...on Blob{text}}}}';
+const QUERY = 'query($o:String!,$n:String!){repository(owner:$o,name:$n){ref(qualifiedName:"refs/heads/main"){target{oid}} books:object(expression:"main:books.json"){...on Blob{text}} items:object(expression:"main:items"){...on Tree{entries{name object{...on Blob{text}}}}} results:object(expression:"main:results"){...on Tree{entries{name object{...on Blob{text}}}}} usage:object(expression:"main:usage.json"){...on Blob{text}}}}';
 let pulling = null, writing = 0;
 function pull() { return pulling || (pulling = doPull().finally(() => { pulling = null; })); }
 async function doPull() {
@@ -1269,7 +1274,7 @@ async function doPull() {
   const dir = t => { const out = {}; ((t && t.entries) || []).forEach(e => { const v = parse(e.object); if (v && v.id) out[v.id] = v; }); return out; };
   const oid = d.ref && d.ref.target.oid;
   if (oid === S.oid) return;
-  S = { oid, books: (parse(d.books) || {}).books || [], items: dir(d.items), results: dir(d.results), voices: parse(d.voices), vreq: parse(d.vreq) };
+  S = { oid, books: (parse(d.books) || {}).books || [], items: dir(d.items), results: dir(d.results), usage: parse(d.usage) };
   kv.set('state', S).catch(() => {});
   render();
 }
@@ -1304,7 +1309,8 @@ async function media(path, type) {
   let r = store && await store.match(key), blob;
   if (r) blob = await r.blob();
   else {
-    r = await gh(inRepo('/contents/' + path.split('/').map(encodeURIComponent).join('/') + '?ref=main'), { accept: 'application/vnd.github.raw+json', raw: true });
+    r = /^https:/.test(path) ? await fetch(path) : await gh(inRepo('/contents/' + path.split('/').map(encodeURIComponent).join('/') + '?ref=main'), { accept: 'application/vnd.github.raw+json', raw: true });
+    if (!r.ok) throw new Oops('That didn’t load. Try again.');
     blob = new Blob([await r.arrayBuffer()], { type });
     if (store) store.put(key, new Response(blob, { headers: { 'Content-Type': type } })).catch(() => {});
   }
@@ -1317,14 +1323,38 @@ async function forget(paths) { const s = 'caches' in window && await caches.open
 /* ── Where a capture stands ───────────────────────────────────────────── */
 function status(it) {
   const r = res(it), has = it.text || r.paras;
+  if (it.req && r.req === it.req && r.stage === 'part') {                        // too long for one day: it arrives in groups
+    const now = !r.next || Date.parse(r.next) < Date.now(), n = pagesReady(it), rest = now ? 'The rest is being recorded.' : 'The rest comes after ' + clock(r.next) + '.';
+    return { k: now ? 'busy' : 'part', t: n ? n + ' ready to play. ' + rest : playable(it) ? 'The old recording still plays. The new one ' + (now ? 'is being made.' : 'carries on after ' + clock(r.next) + '.') : now ? 'Making the recording. A few minutes.' : 'Waiting for Google’s daily allowance. Recording starts after ' + clock(r.next) + '.' };
+  }
   if (it.req && !(r.req === it.req && (r.stage === 'done' || r.stage === 'error'))) return { k: 'busy', t: has ? 'Making the recording. A few minutes.' : 'Reading the pages. A minute or two.' };
   if (r.stage === 'error') return { k: 'bad', t: r.error || 'Something went wrong.' };
   if (it.req) return { k: 'done', t: '' };
   if (has) return { k: 'ready', t: 'Words are ready. Choose a voice.' };
   return { k: 'busy', t: 'Reading the pages. A minute or two.' };
 }
-const samplesBusy = () => !!S.vreq && (S.voices || {}).req !== S.vreq.req;
-const anyBusy = () => samplesBusy() || Object.values(S.items).some(i => status(i).k === 'busy');
+const clock = iso => { const d = new Date(iso), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() || d - Date.now() < 12 * 36e5 ? t : t + ' ' + d.toLocaleDateString([], { weekday: 'long' }); };
+function pagesReady(it) {                        // "First 6 of 10 pages": how far a part recording goes; '' for a whole one
+  const r = res(it), of = (it.photos || []).length; if (!r.share || !playable(it)) return '';
+  return of > 1 ? 'First ' + Math.min(of - 1, Math.max(1, Math.floor(r.share * of + 0.15))) + ' of ' + of + ' pages' : 'First ' + Math.round(r.share * 100) + '%';
+}
+const anyBusy = () => Object.values(S.items).some(i => status(i).k === 'busy');
+/* Google's allowance: how many requests today still has, and how many a text will take. The worker does the real planning; this is so
+   nobody is surprised. PASSAGE is a little under the worker's CHUNK because passages break between paragraphs. */
+const PASSAGE = 2600;
+function allowance() { const u = S.usage || {}, limit = 'limit' in u ? u.limit : 10, day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date()); return { limit, left: limit === null ? Infinity : Math.max(0, limit - (u.day === day ? u.sent || 0 : 0)) }; }
+function needs(it, pages) { const n = it ? wordsOf(it).join('  ').length : 0; return Math.max(1, Math.ceil(n ? n / PASSAGE : (it ? (it.photos || []).length : pages) * 0.8)); }
+function planFor(it, pages) {                    // { today: 0..1 of it recorded today, nights: how many more it takes }
+  const a = allowance(), need = needs(it, pages); if (a.limit === null) return { today: 1, nights: 0 };
+  const queued = Object.values(S.items).filter(i => (!it || i.id !== it.id) && ['busy', 'part'].includes(status(i).k) && i.req).reduce((n, i) => n + Math.max(0, res(i).stage === 'part' ? (res(i).of || 0) - (res(i).made || 0) : needs(i)), 0);
+  const now = Math.min(need, Math.max(0, a.left - queued));
+  return { today: now / need, nights: now >= need ? 0 : Math.ceil((need - now + Math.max(0, queued - a.left)) / Math.max(1, a.limit)) };
+}
+function planWords(it, pages) {
+  const p = planFor(it, pages), of = it ? (it.photos || []).length : pages, n = Math.floor(p.today * of), later = p.nights > 1 ? 'over the next ' + p.nights + ' nights' : 'overnight';
+  if (p.nights && it && playable(it) && !res(it).share) return 'Google’s free daily allowance won’t cover all of this today. The recording you have keeps playing until the new one is finished ' + later + '.';
+  return !p.nights ? '' : p.today ? 'Google’s free daily allowance won’t cover all of this today. You’ll get ' + (n > 1 ? 'about the first ' + n + ' pages' : 'the first part') + ' in a few minutes, and the rest ' + later + '.' : 'Google’s free daily allowance is used up for today. This will be recorded ' + later + '.';
+}
 const wordsOf = it => it.text ? it.text.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean) : res(it).paras || [];
 const countWords = ps => ps.reduce((n, p) => n + p.split(/\s+/).filter(Boolean).length, 0);
 const playable = it => !!res(it).audio;
@@ -1377,7 +1407,7 @@ function saveConnect(btn) {
 async function disconnect() {
   cfg.token = ''; try { localStorage.removeItem('tp_sync'); } catch (e) {}
   if (P.audio) P.audio.pause();
-  P.id = null; S = { books: [], items: {}, results: {}, voices: null, vreq: null, oid: null };
+  P.id = null; S = { books: [], items: {}, results: {}, usage: null, oid: null };
   await kv.set('state', S).catch(() => {}); if ('caches' in window) await caches.delete('tp-media').catch(() => {});
   closeSheet(); render(); toast('Disconnected. The library is no longer on this device.');
 }
@@ -1440,7 +1470,7 @@ function moveShot(id, d) { const i = tray.findIndex(t => t.id === id), [t] = tra
 function dropShot(id) { tray = tray.filter(t => t.id !== id); renderTray(); saveTray(); closeSheet(); }
 
 function row(it, extra) {
-  const s = status(it), r = res(it), ic = { busy: ['progress_activity', 'wait'], bad: ['priority_high', 'bad'], ready: ['record_voice_over', 'act'], done: ['graphic_eq', ''] }[s.k];
+  const s = status(it), r = res(it), ic = { busy: ['progress_activity', 'wait'], bad: ['priority_high', 'bad'], part: ['bedtime', 'part'], ready: ['record_voice_over', 'act'], done: ['graphic_eq', ''] }[s.k];
   const sub = s.k === 'done' ? [it.voice, r.duration ? fmt(r.duration) : ''].filter(Boolean).join(' · ') : s.t;
   return '<button class="row" type="button" onclick="openItem(\'' + it.id + '\')"><span class="row-ic' + (ic[1] ? ' row-ic--' + ic[1] : '') + '">' + sym(ic[0]) + '</span><span class="row-text">' + (extra ? '<span class="row-over">' + esc(bookTitle(it)) + '</span>' : '') + '<span class="row-title">' + esc(it.title) + '</span><span class="row-sub' + (s.k === 'bad' ? ' row-sub--bad' : '') + '">' + esc(sub) + '</span>' + ((it.tags || []).length ? '<span class="tags">' + it.tags.map(t => '<span class="tag">' + esc(t) + '</span>').join('') + '</span>' : '') + '</span><span class="material-symbols-rounded row-go" aria-hidden="true">chevron_right</span></button>';
 }
@@ -1461,9 +1491,10 @@ function openSetup(id) {
     '<div class="newbook" id="fNew"' + (sel === '_new' ? '' : ' hidden') + '><input class="field" id="fNewT" placeholder="Book title" aria-label="Book title" autocomplete="off"><input class="field" id="fNewA" placeholder="Author (optional)" aria-label="Author" autocomplete="off"></div>' +
     '<label class="fl"><span>Name for these pages</span><input class="field" id="fTitle" value="' + esc(it ? it.title : '') + '" placeholder="Chapter 3, or Pages 40–48" autocomplete="off"></label>' +
     '<div class="fl"><label for="fTags" class="fl" style="margin:0"><span>Tags</span></label><input class="field" id="fTags" value="' + esc(it ? (it.tags || []).join(', ') : '') + '" placeholder="Separate tags with commas" autocomplete="off" autocapitalize="off">' + (tags.length ? '<div class="wraps" style="margin-top:8px">' + tags.slice(0, 12).map(t => '<button class="chip" type="button" onclick="addTag(this.textContent)">' + esc(t) + '</button>').join('') + '</div>' : '') + '</div>' +
-    '<div class="fs"><span class="eyebrow">Voice</span><div class="seg" style="margin-top:8px" id="fGender"></div><div class="voices" id="fVoices"></div><div id="fSamples"></div></div>' +
+    '<div class="fs"><span class="eyebrow">Voice</span><div class="seg" style="margin-top:8px" id="fGender"></div><div class="voices" id="fVoices"></div><small>Tap a speaker to hear Google’s own clip of that voice. It’s free.</small></div>' +
     '<div class="fs" id="fDelivery"></div>' +
     '<label class="fl"><span>Anything else?</span><input class="field" id="fNote" maxlength="200" value="' + esc(it ? it.note || '' : '') + '" placeholder="Such as: a light British accent" autocomplete="off"></label>' +
+    (planWords(it, count) ? '<p class="plan">' + sym('bedtime') + '<span>' + planWords(it, count) + '</span></p>' : '') +
     '<div class="sheet-foot"><p class="form-err" id="formErr" role="alert"></p><div class="btn-row"><button class="btn btn-house" type="button" onclick="submitSetup(this,true)">' + (it && playable(it) ? 'Record again' : 'Read it to me') + '</button><button class="btn btn-quiet" type="button" onclick="submitSetup(this,false)">' + (it ? 'Just save' : 'Save for later') + '</button></div></div>' });
   drawVoices(); drawDelivery();
   const on = $('fVoices').querySelector('[data-on="1"]'); if (on) $('fVoices').scrollTop = on.offsetTop - $('fVoices').offsetTop - 8;
@@ -1471,16 +1502,10 @@ function openSetup(id) {
 function addTag(t) { const f = $('fTags'), have = splitTags(f.value); if (!have.some(x => x.toLowerCase() === t.toLowerCase())) f.value = have.concat(t).join(', '); }
 const splitTags = s => { const seen = {}; return s.split(',').map(t => t.trim().slice(0, 40)).filter(t => t && !seen[t.toLowerCase()] && (seen[t.toLowerCase()] = 1)); };
 const segHtml = (opts, val, fn) => opts.map(([id, l]) => '<button type="button" aria-pressed="' + (id === val) + '" onclick="' + fn + '(\'' + id + '\')">' + l + '</button>').join('');
-function pitchWord(name, g) {                    // measured from the voice's own sample; blank until samples exist
-  const hz = (((S.voices || {}).voices || {})[name] || {}).hz; if (!hz) return '';
-  return g === 'F' ? (hz < 180 ? 'lower' : hz > 215 ? 'higher' : 'mid') : (hz < 110 ? 'lower' : hz > 140 ? 'higher' : 'mid');
-}
+const pitchWord = (hz, g) => g === 'F' ? (hz < 184 ? 'lower' : hz > 215 ? 'higher' : 'mid') : (hz < 130 ? 'lower' : hz > 162 ? 'higher' : 'mid');
 function drawVoices() {
-  const have = (S.voices || {}).voices || {}, any = Object.keys(have).length;
   $('fGender').innerHTML = segHtml([['all', 'All'], ['F', 'Female'], ['M', 'Male']], F.gender, 'setGender');
-  $('fVoices').innerHTML = VOICES.filter(v => F.gender === 'all' || v[2] === F.gender).map(([n, d, g]) => { const p = pitchWord(n, g); return '<div class="voice" data-v="' + n + '" data-on="' + (F.voice === n ? 1 : 0) + '"><button class="voice-pick" type="button" aria-pressed="' + (F.voice === n) + '" onclick="setVoice(\'' + n + '\')"><b>' + n + '</b><i>' + d + ', ' + (p ? p + ' ' : '') + (g === 'F' ? 'female' : 'male') + '</i></button>' + (have[n] ? '<button class="voice-play" type="button" onclick="playSample(\'' + n + '\')" aria-label="Hear ' + n + '">' + sym('volume_up') + '</button>' : '') + '</div>'; }).join('');
-  const err = (S.voices || {}).error;
-  $('fSamples').innerHTML = any >= VOICES.length ? '' : samplesBusy() ? '<small>Samples of every voice are being made. They’ll appear here in a few minutes.</small>' : '<small>' + (err ? esc(err) : 'Want to hear them first? Transponder can record one line in each voice.') + '</small><button class="link-btn" type="button" onclick="makeSamples(this)">Make voice samples</button>';
+  $('fVoices').innerHTML = VOICES.filter(v => F.gender === 'all' || v[2] === F.gender).map(([n, d, g, hz]) => '<div class="voice" data-v="' + n + '" data-on="' + (F.voice === n ? 1 : 0) + '"><button class="voice-pick" type="button" aria-pressed="' + (F.voice === n) + '" onclick="setVoice(\'' + n + '\')"><b>' + n + '</b><i>' + d + ', ' + pitchWord(hz, g) + ' ' + (g === 'F' ? 'female' : 'male') + '</i></button><button class="voice-play" type="button" onclick="playSample(\'' + n + '\')" aria-label="Hear ' + n + '">' + sym('volume_up') + '</button></div>').join('');
 }
 function drawDelivery() { $('fDelivery').innerHTML = [['pitch', 'Pitch'], ['pace', 'Pace'], ['style', 'Manner']].map(([k, l]) => '<div style="margin-bottom:16px" role="group" aria-label="' + l + '"><span class="eyebrow">' + l + '</span>' + (k === 'style' ? '<div class="wraps" style="margin-top:8px">' + DELIVERY.style.map(([id, t]) => '<button class="chip' + (F.style === id ? ' active' : '') + '" type="button" aria-pressed="' + (F.style === id) + '" onclick="setD(\'style\',\'' + id + '\')">' + t + '</button>').join('') + '</div>' : '<div class="seg" style="margin-top:8px">' + DELIVERY[k].map(([id, t]) => '<button type="button" aria-pressed="' + (F[k] === id) + '" onclick="setD(\'' + k + '\',\'' + id + '\')">' + t + '</button>').join('') + '</div>') + '</div>').join(''); }
 function setD(k, v) { F[k] = v; drawDelivery(); }
@@ -1489,9 +1514,8 @@ function setVoice(n) { F.voice = n; document.querySelectorAll('.voice').forEach(
 async function playSample(n) {
   if (P.audio) P.audio.pause();
   sampler = sampler || new Audio(); sampler.src = SILENCE; sampler.play().catch(() => {});
-  try { sampler.src = await media('voices/' + n + '.m4a', 'audio/mp4'); await sampler.play(); } catch (e) { if (e.name !== 'AbortError') toast('That sample didn’t load. Try again.'); }
+  try { sampler.src = await media(SAMPLE(n), 'audio/wav'); await sampler.play(); } catch (e) { if (e.name !== 'AbortError') toast('That sample didn’t load. Try again.'); }
 }
-function makeSamples(btn) { busyButton(btn, 'Asking…', async () => { const v = { req: new Date().toISOString() }; await commit('Ask for voice samples', [{ path: 'voices/request.json', json: v }]); S.vreq = v; drawVoices(); poll(); }); }
 
 function submitSetup(btn, go) {
   const bad = m => { $('formErr').textContent = m; };
@@ -1505,13 +1529,14 @@ function submitSetup(btn, go) {
     const now = new Date().toISOString(), old = F.id ? S.items[F.id] : null, sent = old ? [] : tray.filter(t => t.on && t.blob);
     const it = Object.assign({}, old || { id: uid('cap'), created: now, order: Math.max(0, ...Object.values(S.items).map(i => i.order || 0)) + 1, req: null }, { book: b, title, tags: splitTags($('fTags').value), voice: F.voice, pitch: F.pitch, pace: F.pace, style: F.style, note: $('fNote').value.trim() });
     if (!old) it.photos = sent.map((t, i) => { const p = 'photos/' + it.id + '/' + String(i + 1).padStart(2, '0') + '.jpg'; changes.push({ path: p, blob: t.blob }); return p; });
-    if (go) it.req = now;
+    delete it.ask; if (go) it.req = now;
+    const wait = go && planFor(old, sent.length);
     changes.push({ path: 'items/' + it.id + '.json', json: it });
     await commit((go ? 'Read aloud: ' : 'Save: ') + title, changes);
     S.books = books; S.items[it.id] = it; tray = tray.filter(t => !sent.includes(t)); await saveTray();
     lsSet('tp-book', b); if (F.voice) lsSet('tp-voice', { voice: F.voice, pitch: F.pitch, pace: F.pace, style: F.style });
     closeSheet(); render(); poll();
-    if (go) { goToTab('capture'); toast('On its way. You can close the app; it’ll be here when you’re back.'); } else toast('Saved.');
+    if (go) { goToTab('capture'); toast(!wait.nights ? 'On its way. You can close the app; it’ll be here when you’re back.' : wait.today ? 'On its way. The first part will be ready in a few minutes, the rest overnight.' : 'Saved in line. It’ll be recorded overnight.'); } else toast('Saved.');
   });
 }
 
@@ -1525,9 +1550,10 @@ function openItem(id) {
   const btns = [];
   if (playable(it)) btns.push('<button class="btn btn-house" type="button" onclick="closeSheet();goToTab(\'listen\');play(\'' + id + '\')">Play</button>');
   if (s.k === 'bad') btns.push('<button class="btn btn-house" type="button" onclick="retry(this,\'' + id + '\')">Try again</button>');
+  if (s.k === 'part') btns.push('<button class="btn btn-quiet" type="button" onclick="retry(this,\'' + id + '\',true)">Try now</button>');
   if (s.k !== 'busy') btns.push('<button class="btn ' + (s.k === 'ready' ? 'btn-house' : 'btn-quiet') + '" type="button" onclick="openSetup(\'' + id + '\')">' + (s.k === 'ready' ? 'Choose a voice' : 'Voice and details') + '</button>');
   if (ps.length && s.k !== 'busy') btns.push('<button class="btn btn-quiet" type="button" onclick="openEdit(\'' + id + '\')">Edit words</button>');
-  openSheet({ title: it.title, html: '<p class="facts">' + esc(facts) + '</p><p class="form-err" id="formErr" role="alert">' + (s.k === 'bad' ? esc(s.t) : '') + '</p>' + (s.k === 'busy' ? '<p class="facts"><b>' + esc(s.t) + '</b></p>' : '') + '<div class="btn-row" style="margin-bottom:16px">' + btns.join('') + '</div>' +
+  openSheet({ title: it.title, html: '<p class="facts">' + esc(facts) + '</p><p class="form-err" id="formErr" role="alert">' + (s.k === 'bad' ? esc(s.t) : '') + '</p>' + (s.k === 'busy' || s.k === 'part' ? '<p class="facts"><b>' + esc(s.t) + '</b>' + (s.k === 'part' ? ' It carries on by itself; there’s nothing to do. If you’ve turned on billing with Google, tap Try now.' : '') + '</p>' : '') + '<div class="btn-row" style="margin-bottom:16px">' + btns.join('') + '</div>' +
     ((it.photos || []).length ? '<div class="strip">' + it.photos.map((p, i) => '<button type="button" onclick="openPhoto(\'' + id + '\',' + i + ')" aria-label="See photo ' + (i + 1) + '"><img data-path="' + esc(p) + '" alt=""></button>').join('') + '</div>' : '') +
     (ps.length ? '<span class="eyebrow">The words</span>' + (check.length ? '<p class="facts" style="margin:6px 0 0">' + plural(check.length, 'word') + ' may be misread, marked below.</p>' : '') + '<div class="words-view" tabindex="0">' + body.split('\n\n').map(p => '<p>' + p + '</p>').join('') + '</div>' : '') +
     '<div class="btn-row"><button class="btn btn-sm btn-quiet" type="button" onclick="reorder(this,\'' + id + '\',-1)">Move earlier</button><button class="btn btn-sm btn-quiet" type="button" onclick="reorder(this,\'' + id + '\',1)">Move later</button></div><p style="text-align:center;margin-top:10px"><button class="link-btn link-btn--danger" type="button" onclick="askRemove(\'' + id + '\')">Remove from library</button></p>' });
@@ -1541,7 +1567,7 @@ function openEdit(id) {
 }
 function findWord(w) { const t = $('eText'), m = new RegExp('(^|[^\\p{L}])(' + w.replace(/[^\p{L}]/gu, '') + ')(?![\\p{L}])', 'u').exec(t.value); if (!m) { toast('Already fixed.'); return; } const at = m.index + m[1].length; t.focus(); t.setSelectionRange(at, at + w.length); t.scrollTop = Math.max(0, t.scrollHeight * at / t.value.length - t.clientHeight / 2); }
 function saveEdit(btn, id) { const text = $('eText').value.trim(); if (!text) { $('formErr').textContent = 'There are no words left to read.'; return; } busyButton(btn, 'Saving…', async () => { const it = Object.assign({}, S.items[id], { text }); await commit('Edit words: ' + it.title, [{ path: 'items/' + id + '.json', json: it }]); S.items[id] = it; render(); openSetup(id); toast('Words saved. Now choose how to read them.'); }); }
-function retry(btn, id) { busyButton(btn, 'Trying…', async () => { const it = Object.assign({}, S.items[id], { req: new Date().toISOString() }); if (!it.voice) { openSetup(id); return; } await commit('Try again: ' + it.title, [{ path: 'items/' + id + '.json', json: it }]); S.items[id] = it; closeSheet(); render(); poll(); toast('Trying again.'); }); }
+function retry(btn, id, ask) { busyButton(btn, 'Trying…', async () => { const it = Object.assign({}, S.items[id], { req: new Date().toISOString() }); if (ask) it.ask = true; else delete it.ask; if (!it.voice) { openSetup(id); return; } await commit('Try again: ' + it.title, [{ path: 'items/' + id + '.json', json: it }]); S.items[id] = it; closeSheet(); render(); poll(); toast('Trying again.'); }); }
 function reorder(btn, id, d) {
   const me = S.items[id], sibs = items().filter(i => (i.book || '') === (me.book || '')), at = sibs.findIndex(i => i.id === id), other = sibs[at + d];
   if (!other) { toast(d < 0 ? 'It’s already first.' : 'It’s already last.'); return; }
@@ -1585,11 +1611,14 @@ function saveBook(btn, id, gone) {
 const SILENCE = 'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const RATES = [0.8, 1, 1.2, 1.5, 2];
 const P = { audio: null, id: null, loaded: null, warm: false, book: null, rate: 1, saved: 0 };
-const playing = () => !!(P.audio && P.loaded && P.loaded === (res(S.items[P.id] || {}).audio) && !P.warm && !P.audio.paused && !P.audio.ended);
+/* A long recording arrives in parts, each file longer than the last: audio/x-p3.m4a, x-p10.m4a, then x.m4a. They are one take: same
+   place, same times. */
+const take = p => (p || '').replace(/-p\d+(?=\.m4a$)/, '');
+const playing = () => !!(P.audio && P.loaded && take(P.loaded) === take(res(S.items[P.id] || {}).audio) && !P.warm && !P.audio.paused && !P.audio.ended);
 const shelf = b => items().filter(i => playable(i) && (book(i.book) ? i.book : '') === b);
 const prog = () => lsGet('tp_progress', {});     // keyed by recording, so a new recording starts fresh
-function setProg(path, t, dur) { if (!path) return; const m = prog(); if (dur && t >= dur - 2) m[path] = { done: 1 }; else if (t >= 5) m[path] = { p: Math.floor(t) }; else if (!(m[path] || {}).done) delete m[path]; lsSet('tp_progress', m); }
-const where = it => P.loaded === res(it).audio && !P.warm && P.id === it.id ? P.audio.currentTime : (prog()[res(it).audio] || {}).p || 0;
+function setProg(path, t, dur) { if (!path) return; const m = prog(), k = take(path); if (dur && t >= dur - 2 && k === path) m[k] = { done: 1 }; else if (t >= 5) m[k] = { p: Math.floor(t) }; else if (!(m[k] || {}).done) delete m[k]; lsSet('tp_progress', m); }
+const where = it => P.loaded && take(P.loaded) === take(res(it).audio) && !P.warm && P.id === it.id ? P.audio.currentTime : (prog()[take(res(it).audio)] || {}).p || 0;
 
 function renderListen() {
   const live = [...S.books.map(b => b.id), ''].filter(b => shelf(b).length);
@@ -1609,11 +1638,11 @@ function pickBook(b) { P.book = b; renderListen(); }
 function syncPlayer() {
   const it = P.id && S.items[P.id], on = playing(), m = prog();
   document.querySelectorAll('.listen-track-btn').forEach(el => {
-    const x = S.items[el.dataset.id]; if (!x) return; const r = res(x), t = where(x), done = (m[r.audio] || {}).done && t < 5, now = on && x.id === P.id;
+    const x = S.items[el.dataset.id]; if (!x) return; const r = res(x), t = where(x), done = (m[take(r.audio)] || {}).done && t < 5, now = on && x.id === P.id;
     el.classList.toggle('is-current', x.id === P.id); el.classList.toggle('is-playing', now); el.classList.toggle('is-done', !!done && !now);
     el.querySelector('.ltb-fill').style.width = (r.duration ? Math.min(100, t / r.duration * 100) : 0).toFixed(1) + '%';
     el.querySelector('.ltb-icon .material-symbols-rounded').textContent = now ? 'pause' : done ? 'check' : 'play_arrow';
-    el.querySelector('.ltb-sub').textContent = now ? 'Playing · ' + fmt(t) + ' of ' + fmt(r.duration) : t >= 5 ? 'Resume at ' + fmt(t) + ' of ' + fmt(r.duration) : done ? 'Finished · ' + fmt(r.duration) : r.voice + ' · ' + fmt(r.duration);
+    el.querySelector('.ltb-sub').textContent = now ? 'Playing · ' + fmt(t) + ' of ' + fmt(r.duration) : r.share && (t < 5 || t >= r.duration - 2) ? pagesReady(x).replace('First ', '') + ' · ' + (r.next && Date.parse(r.next) > Date.now() ? 'more after ' + clock(r.next) : 'more on the way'): t >= 5 ? 'Resume at ' + fmt(t) + ' of ' + fmt(r.duration) : done ? 'Finished · ' + fmt(r.duration) : r.voice + ' · ' + fmt(r.duration);
   });
   $('player').classList.toggle('idle', !it); $('player').classList.toggle('has-words', !!(it && res(it).script));
   $('lnpIcon').textContent = on ? 'pause' : 'play_arrow'; $('lnpPlay').setAttribute('aria-label', on ? 'Pause' : 'Play');
@@ -1637,7 +1666,12 @@ function audio() {
   on('waiting', () => loading(true));
   on('seeked', () => { if (W.open) { W.follow = true; wordsSync(true); } });
   on('pause', () => { loading(false); setProg(P.loaded, a.currentTime, a.duration); syncPlayer(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
-  on('ended', () => { setProg(P.loaded, a.duration, a.duration); if (!skip(1)) { a.currentTime = 0; syncPlayer(); } });
+  on('ended', () => {
+    const it = S.items[P.id], r = it ? res(it) : {}; setProg(P.loaded, a.duration, a.duration);
+    if (P.loaded !== r.audio && take(P.loaded) === take(r.audio)) { play(P.id, a.duration); return; }     // more has arrived since: carry straight on
+    if (r.share) { syncPlayer(); toast('That’s as far as it’s recorded. ' + (status(it).t.split('. ')[1] || '')); return; }
+    if (!skip(1)) { a.currentTime = 0; syncPlayer(); }
+  });
   on('error', () => { loading(false); syncPlayer(); note('This recording didn’t load. Check your connection, then tap play again.'); P.loaded = null; });
   if ('mediaSession' in navigator) { const h = (k, f) => { try { navigator.mediaSession.setActionHandler(k, f); } catch (e) {} }; h('play', () => play(P.id)); h('pause', () => a.pause()); h('seekbackward', () => jump(-30)); h('seekforward', () => jump(30)); h('previoustrack', () => skip(-1)); h('nexttrack', () => skip(1)); h('seekto', d => seekTo(d.seekTime)); }
   return a;
@@ -1646,7 +1680,9 @@ function position() { const a = P.audio; try { if ('mediaSession' in navigator &
 async function play(id, at) {
   const it = S.items[id], path = it && res(it).audio; if (!path) return;
   const a = audio();
-  if (P.loaded !== path) {
+  const held = P.loaded && !P.warm && P.id === id && take(P.loaded) === take(path) && !a.ended && (at == null || at < a.duration - 1);   // an earlier part that still covers it
+  if (P.loaded !== path && !held) {
+    if (at == null && P.id === id && P.loaded && !P.warm && take(P.loaded) === take(path)) at = a.currentTime;
     if (P.loaded && !P.warm) { setProg(P.loaded, a.currentTime, a.duration); a.pause(); }
     P.id = id; P.loaded = null; P.warm = true; lsSet('tp-last', id); P.book = book(it.book) ? it.book : ''; note(''); loading(true);
     a.src = SILENCE; a.play().catch(() => {});   // iPhone only lets a tap start sound, so start at once and swap the recording in
@@ -1657,7 +1693,7 @@ async function play(id, at) {
     await new Promise(r => { a.addEventListener('loadedmetadata', r, { once: true }); a.addEventListener('error', r, { once: true }); });
     if (P.id !== id) return;
     P.warm = false; P.loaded = path;
-    const pos = at != null ? at : (prog()[path] || {}).p || 0; if (pos > 0 && pos < (a.duration || 0) - 2) a.currentTime = pos;
+    const pos = at != null ? at : (prog()[take(path)] || {}).p || 0; if (pos > 0 && pos < (a.duration || 0) - 2) a.currentTime = pos;
     const d = it.title + ' · ' + bookTitle(it); document.title = d + ' · Transponder';
     if ('mediaSession' in navigator && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: it.title, artist: bookTitle(it), album: 'Transponder', artwork: [{ src: 'assets/icon-512.png', sizes: '512x512', type: 'image/png' }] });
   } else if (at != null) a.currentTime = at;
@@ -1666,7 +1702,7 @@ async function play(id, at) {
 }
 function togglePlay(id) { if (!id) { const l = shelf(P.book || ''); if (l.length) play(l[0].id); return; } if (id === P.id && playing()) P.audio.pause(); else play(id); }
 function skip(d) { const it = S.items[P.id]; if (!it) return false; const l = shelf(book(it.book) ? it.book : ''), n = l[l.findIndex(x => x.id === it.id) + d]; if (!n) return false; play(n.id); return true; }
-function seekTo(t) { const it = S.items[P.id]; if (!it) return; const d = res(it).duration || 0; t = Math.max(0, Math.min(d - 0.2, t)); if (P.loaded && !P.warm) { P.audio.currentTime = t; setProg(P.loaded, t, d); } else { const m = prog(); m[res(it).audio] = { p: t }; lsSet('tp_progress', m); if (W.open) wordsSync(true); } syncPlayer(); }
+function seekTo(t) { const it = S.items[P.id]; if (!it) return; const d = res(it).duration || 0; t = Math.max(0, Math.min(d - 0.2, t)); if (P.loaded && !P.warm && P.loaded !== res(it).audio && t > P.audio.duration - 1) play(it.id, t); else if (P.loaded && !P.warm) { P.audio.currentTime = t; setProg(P.loaded, t, d); } else { const m = prog(); m[take(res(it).audio)] = { p: t }; lsSet('tp_progress', m); if (W.open) wordsSync(true); } syncPlayer(); }
 function jump(s) { const it = S.items[P.id]; if (it) seekTo(where(it) + s); }
 function seekDrag(e) {
   const it = S.items[P.id]; if (!it) return; e.preventDefault();
@@ -1687,7 +1723,7 @@ function openWords() { if (!P.id) return; W.open = true; W.follow = true; W.y = 
 function closeWords(keep) { W.open = false; cancelAnimationFrame(W.raf); W.raf = 0; document.documentElement.classList.remove('tp-words-open'); $('lnpWordsBtn').setAttribute('aria-pressed', 'false'); $('lnpWordsBtn').setAttribute('aria-label', 'Show the words'); if (!keep) scrollTo(0, W.y); }
 function wordsLoad() {
   const it = S.items[P.id], r = res(it); W.now = -1; W.times = r.times || []; let k = 0;
-  $('lwPage').innerHTML = '<header class="lw-head"><div class="lw-eyebrow">' + esc(bookTitle(it)) + '</div><h3 class="lw-title">' + esc(it.title) + '</h3></header>' + (r.script || []).map((p, i) => '<p class="lw-p' + (i ? '' : ' lw-p--first') + '">' + p.map(s => '<span class="lw-s" data-i="' + (k++) + '">' + esc(s) + '</span>').join(' ') + '</p>').join('') + '<div class="lw-end"><span class="lw-end-label">End</span></div>';
+  $('lwPage').innerHTML = '<header class="lw-head"><div class="lw-eyebrow">' + esc(bookTitle(it)) + '</div><h3 class="lw-title">' + esc(it.title) + '</h3></header>' + (r.script || []).map((p, i) => '<p class="lw-p' + (i ? '' : ' lw-p--first') + '">' + p.map(s => '<span class="lw-s" data-i="' + (k++) + '">' + esc(s) + '</span>').join(' ') + '</p>').join('') + '<div class="lw-end"><span class="lw-end-label">' + (r.share ? 'More to come' : 'End') + '</span></div>';
   W.el = [...$('lwPage').querySelectorAll('.lw-s')]; $('lwScroll').scrollTop = 0; wordsSync(true);
 }
 function wordsSync(jumpTo) {

@@ -3,25 +3,31 @@
 
     transponder.py plan  DATA            which stages have work (writes read=/speak= to $GITHUB_OUTPUT)
     transponder.py read  DATA --ocr BIN  photos -> words           (macOS only: BIN is ocr.swift, compiled)
-    transponder.py speak DATA            words -> recordings; also the voice samples when they are asked for
+    transponder.py speak DATA            words -> recordings, a group at a time, within Google's daily limit
     add --push to commit and push DATA after each item
     add --parts DIR to speak, to keep finished passages there so an interrupted recording carries on where it stopped
 
 DATA is a checkout of the private library repo:
     books.json, items/<id>.json          written by the app
     photos/<id>/*                        written by the app
-    results/<id>.json, audio/*, voices/* written here
+    results/<id>.json, audio/*           written here
+    usage.json                           written here: Google's limits, and how much of today's is used
+A recording too long for today is published as far as it goes (stage "part"), and carries on by itself after Google's limit resets.
 The two sides never write the same file, so their commits never conflict.
 Needs only the standard library. GEMINI_API_KEY comes from the environment; it is never printed or stored.
 """
 import argparse, array, base64, concurrent.futures, datetime, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time
-import urllib.error, urllib.request, wave
+import urllib.error, urllib.request, wave, zoneinfo
 
 MODEL = os.environ.get("TP_MODEL") or "gemini-3.8-flash-tts"
 URL = os.environ.get("TP_TTS_URL") or "https://generativelanguage.googleapis.com/v1beta/interactions"
 RATE = 24000
 CHUNK = 3000          # characters per request: about 200 s of speech, well under Google's 655 s ceiling. Google's free plan allows
                       # 10 requests a day, so this decides how many pages fit in one: ten book pages (21,000 characters) take 8
+PER_MINUTE, PER_DAY = 3, 10     # Google's free plan, until Google says otherwise
+GROUP = 3             # passages recorded together; the first group is published at once, so there is something to play within minutes
+RUNS = ((8, 17), (14, 17))      # when the library's workflow wakes by itself (UTC). Keep in step with its "schedule"
+PACIFIC = zoneinfo.ZoneInfo("America/Los_Angeles")      # Google's day ends at midnight there
 GAP = 0.45            # seconds of quiet between chunks (they always break between paragraphs or sentences)
 WORKERS = 3
 
@@ -36,50 +42,99 @@ PITCH = {"lower": "in a noticeably lower, deeper pitch than usual", "natural": "
 PACE = {"slow": "at a slow, unhurried pace", "natural": "at a steady, natural pace", "brisk": "at a brisk pace"}
 STYLE = {"storyteller": "like an audiobook narrator, warm and expressive, giving dialogue a little character", "plain": "plainly and clearly, without acting",
          "warm": "gently and warmly, like reading to a friend by the fire", "dramatic": "with real drama and feeling, like a stage performance"}
-SAMPLE = "Hello, I'm {name}. Give me a page, and I'll read it to you."
 
 
 class Stop(Exception):
     """A problem worth telling the reader about, in plain words."""
 
 
-class DayLimit(Stop):
+class Later(Stop):
+    """Google can't go on just now. What is recorded so far still counts."""
+
+
+class DayLimit(Later):
     """Google won't take any more requests today."""
 
 
-class Gate:
-    """What Google has said about its limits, shared by every worker so they all slow down or stop together."""
+class Allowance:
+    """Google's limits and how much of today's is used, so a run is planned before anything is sent. Shared by every worker.
+    A limit of None means Google has shown there isn't one worth planning around (billing is on)."""
     def __init__(self):
-        self.lock, self.next, self.gap, self.shut = threading.Lock(), 0.0, 0.0, False
+        self.lock, self.path, self.recent, self.hold = threading.Lock(), None, [], 0.0
+        self.day, self.sent, self.limit, self.rate, self.probe = self.today(), 0, PER_DAY, PER_MINUTE, False
 
-    def wait(self):
+    @staticmethod
+    def today():
+        return datetime.datetime.now(PACIFIC).date().isoformat()
+
+    def open(self, data):
+        self.path = os.path.join(data, "usage.json")
+        u = load(self.path, {}) or {}
+        self.limit, self.rate = u.get("limit", PER_DAY), u.get("rate", PER_MINUTE)
+        self.sent = u.get("sent", 0) if u.get("day") == self.day else 0
+
+    def keep(self):
+        if self.path:
+            save(self.path, {"day": self.day, "sent": self.sent, "limit": self.limit, "rate": self.rate, "at": now()})
+
+    def room(self):
+        """How many more requests today allows."""
+        if self.day != self.today():
+            self.day, self.sent = self.today(), 0
+        return 10 ** 6 if self.limit is None else max(0, self.limit - self.sent)
+
+    def take(self):
+        """Wait for a turn, and count it."""
         while True:
             with self.lock:
-                if self.shut:
-                    raise DayLimit("Google’s limit for today is used up. Tap Try again tomorrow.")
-                left = self.next - time.monotonic()
+                if not self.room() and not self.probe:
+                    raise DayLimit("Google’s limit for today is used up.")
+                t = time.monotonic()
+                self.recent = [x for x in self.recent if x > t - 61]
+                left = self.hold - t
+                if self.rate and len(self.recent) >= self.rate:
+                    left = max(left, self.recent[0] + 61 - t)
                 if left <= 0:
-                    self.next = time.monotonic() + self.gap
+                    self.probe = False
+                    self.recent.append(t)
+                    self.sent += 1
                     return
             time.sleep(min(left, 5))
+
+    def answered(self):
+        """Google took a request. If that was past the limit we knew, the plan has changed: stop holding back."""
+        with self.lock:
+            if self.limit is not None and self.sent > self.limit:
+                self.limit = self.rate = None
 
     def refused(self, detail):
         """Take in a 429. True when it said how long to wait; raises DayLimit when that is tomorrow."""
         m = re.search(r"retry in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?", detail)
         secs = sum(float(v or 0) * k for v, k in zip(m.groups(), (3600, 60, 1))) if m else 0
         with self.lock:
+            self.sent = max(0, self.sent - 1)
             if re.search(r"per[ _]?day", detail, re.I) or secs > 900:
-                self.shut = True
-            elif secs:
-                per = re.search(r"(\d+) requests per minute", detail)
-                self.gap = 60 / max(1, int(per.group(1))) if per else self.gap
-                self.next = max(self.next, time.monotonic() + secs + 1)
-        if self.shut:
-            self.wait()
+                n = re.search(r"(\d+) requests per day", detail)
+                self.limit = int(n.group(1)) if n else self.limit if self.limit is not None else max(1, self.sent)
+                self.sent = max(self.sent, self.limit)
+                raise DayLimit("Google’s limit for today is used up.")
+            if secs:
+                n = re.search(r"(\d+) requests per minute", detail)
+                self.rate = max(1, int(n.group(1))) if n else self.rate
+                self.hold = max(self.hold, time.monotonic() + secs + 1)
         return bool(secs)
 
+    def next_run(self):
+        """When the workflow next wakes with requests to spend."""
+        t = datetime.datetime.now(datetime.timezone.utc)
+        if not self.room():
+            tomorrow = datetime.datetime.now(PACIFIC).date() + datetime.timedelta(days=1)
+            t = datetime.datetime.combine(tomorrow, datetime.time(), PACIFIC).astimezone(datetime.timezone.utc)
+        runs = [datetime.datetime.combine(t.date() + datetime.timedelta(days=d), datetime.time(*hm), datetime.timezone.utc) for d in (0, 1) for hm in RUNS]
+        return next(x for x in runs if x >= t).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-GATE = Gate()
+
+ALLOW = Allowance()
 
 
 def load(path, default=None):
@@ -129,12 +184,11 @@ def wants_reading(it, res):
 
 
 def wants_voice(it, res):
-    return bool(it.get("req")) and not (res.get("req") == it["req"] and res.get("stage") in ("done", "error"))
-
-
-def wants_samples(data):
-    r = load(os.path.join(data, "voices", "request.json"))
-    return bool(r) and (load(os.path.join(data, "voices", "index.json"), {}) or {}).get("req") != r.get("req")
+    if not it.get("req") or res.get("req") != it["req"]:
+        return bool(it.get("req"))
+    if res.get("stage") == "part":
+        return not res.get("next") or res["next"] <= now()
+    return res.get("stage") not in ("done", "error")
 
 
 # ── saving to GitHub ────────────────────────────────────────────────────────
@@ -146,7 +200,7 @@ def git(data, *args, check=True):
 def push(data, message, on):
     if not on:
         return
-    git(data, "add", "--sparse", "--", *[d for d in ("results", "audio", "voices") if os.path.isdir(os.path.join(data, d))])
+    git(data, "add", "--sparse", "--", *[d for d in ("results", "audio", "usage.json") if os.path.exists(os.path.join(data, d))])
     if git(data, "diff", "--cached", "--quiet", check=False).returncode == 0:
         return
     git(data, "commit", "-m", message)
@@ -253,15 +307,16 @@ def ask_gemini(text, voice, style):
             "input": [{"type": "user_input", "content": [{"type": "text", "text": text, "annotations": [{"type": "speech_metadata", "style": style}]}]}],
             "response_format": {"type": "audio"}, "generation_config": {"speech_config": [{"voice": voice}]}}
     last, attempt, waits = "no answer", 0, 0
-    while attempt < 6:
+    while attempt < 4:
         if attempt:
             time.sleep(min(60, 4 * 2 ** attempt))
         attempt += 1
-        GATE.wait()
+        ALLOW.take()
         req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json", "x-goog-api-key": key})
         try:
             with urllib.request.urlopen(req, timeout=300) as r:
                 reply = json.load(r)
+            ALLOW.answered()
             found = [c for s in reply.get("steps", []) if s.get("type") == "model_output" for c in s.get("content", []) if c.get("type") == "audio" and c.get("data")]
             if found:
                 pcm = to_pcm(base64.b64decode(found[-1]["data"]))
@@ -278,12 +333,12 @@ def ask_gemini(text, voice, style):
             if e.code in (400, 404):
                 raise Stop("Google’s voice service refused this text (error %d). The details are in the run’s log on GitHub." % e.code)
             last = "it’s over its limit for now" if e.code == 429 else "error %d" % e.code
-            if e.code == 429 and GATE.refused(detail) and waits < 12:       # it said when to come back: that isn't a failed try
+            if e.code == 429 and ALLOW.refused(detail) and waits < 12:       # it said when to come back: that isn't a failed try
                 waits, attempt = waits + 1, 0
         except (urllib.error.URLError, OSError, ValueError) as e:
             print("  gemini", type(e).__name__, e, file=sys.stderr)
             last = "the connection dropped"
-    raise Stop("Google’s voice service didn’t finish: %s. Tap Try again in a little while." % last)
+    raise Later("Google’s voice service didn’t finish: %s. Tap Try again in a little while." % last)
 
 
 def to_pcm(raw):
@@ -371,125 +426,143 @@ def part_file(folder, *what):
     return os.path.join(folder, hashlib.sha256("\0".join((MODEL,) + what).encode()).hexdigest()[:40] + ".pcm")
 
 
-def speak_part(text, voice, style, folder):
-    """One passage: from the parts kept by an earlier try, else from Google (and then kept)."""
-    path = part_file(folder, voice, style, text) if folder else None
-    if path and os.path.isfile(path):
-        pcm = array.array("h")
-        with open(path, "rb") as f:
-            pcm.frombytes(f.read())
-        return pcm
+def record(path, text, voice, style):
+    """One passage, kept on disk until its whole recording is finished."""
     pcm = ask_gemini(text, voice, style)
-    if path:
-        os.makedirs(folder, exist_ok=True)
-        with open(path + ".new", "wb") as f:
-            f.write(pcm.tobytes())
-        os.replace(path + ".new", path)                          # never leaves half a passage under the real name
+    with open(path + ".new", "wb") as f:
+        f.write(pcm.tobytes())
+    os.replace(path + ".new", path)                              # never leaves half a passage under the real name
+
+
+def kept(path):
+    pcm = array.array("h")
+    with open(path, "rb") as f:
+        pcm.frombytes(f.read())
     return pcm
 
 
-def speak_item(data, it, res, folder=None, used=None):
-    paras = [p.strip() for p in re.split(r"\n\s*\n", it["text"]) if p.strip()] if it.get("text") else res.get("paras")
-    if not paras:
-        if res.get("stage") == "error" and res.get("req") == it["req"]:
-            return res
-        raise Stop("There are no words to read yet.")
-    if it.get("voice") not in VOICES:
-        raise Stop("Choose a voice first.")
-    split = [sentences(re.sub(r"\s+", " ", p)) for p in paras]
-    parts = chunks(split)
-    style = style_of(it)
-    with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
-        jobs = [pool.submit(speak_part, text, it["voice"], style, folder) for _, _, text in parts]
-        concurrent.futures.wait(jobs, return_when=concurrent.futures.FIRST_EXCEPTION)
-        for j in jobs:
-            j.cancel()                                           # only stops what hasn't started; passages under way still get kept
-    trouble = [j.exception() for j in jobs if not j.cancelled() and j.exception()]
-    if trouble:
-        worst = next((e for e in trouble if isinstance(e, DayLimit)), trouble[0])
-        done = sum(os.path.isfile(part_file(folder, it["voice"], style, text)) for _, _, text in parts) if folder else 0
-        if done and isinstance(worst, DayLimit):
-            raise DayLimit("Google’s limit for today is used up. %d of %d parts are recorded and kept. Tap Try again tomorrow to finish." % (done, len(parts)))
-        raise worst
-    sounds = [j.result() for j in jobs]
-    if folder and used is not None:
-        used.update(part_file(folder, it["voice"], style, text) for _, _, text in parts)
+def join_parts(parts, paths, timed):
+    """Finished passages -> (samples, when each sentence starts)."""
     full, times, rest = array.array("h"), [], array.array("h", bytes(int(RATE * GAP) * 2))
-    for n, ((_, sents, _), pcm) in enumerate(zip(parts, sounds)):
+    for n, ((_, sents, _), path) in enumerate(zip(parts, paths)):
         if n:
             full.extend(rest)
-        base = len(full) / RATE
-        times += [round(base + t, 2) for t in sentence_times(sents, pcm)]
+        base, pcm = len(full) / RATE, kept(path)
+        if path not in timed:
+            timed[path] = sentence_times(sents, pcm)
+        times += [round(base + t, 2) for t in timed[path]]
         full.extend(pcm)
-    audio = "audio/%s-%s.m4a" % (it["id"], re.sub(r"\D", "", str(it["req"]))[-14:])
-    encode(full, os.path.join(data, audio))
-    old = res.get("audio")
-    if old and old != audio and re.fullmatch(r"audio/[a-z0-9-]+\.m4a", old):
-        if os.path.exists(os.path.join(data, old)):
-            os.remove(os.path.join(data, old))
-        git(data, "rm", "-q", "--cached", "--sparse", "--ignore-unmatch", "--", old, check=False)   # on GitHub old audio is never downloaded
-    out = {k: res[k] for k in ("photoKey", "pages", "check") if k in res}
-    out.update(id=it["id"], req=it["req"], stage="done", at=now(), paras=paras, script=split, times=times, audio=audio,
-               duration=round(len(full) / RATE, 1), voice=it["voice"], model=MODEL)
+    return full, times
+
+
+def first_sentences(split, count):
+    out = []
+    for p in split:
+        if count > 0:
+            out.append(p[:count])
+        count -= len(p)
     return out
 
 
-def median_pitch(pcm):
-    """The voice's middle pitch in Hz, by autocorrelation over a spread of loud frames."""
-    s = pcm[::3]; rate, n, found = RATE // 3, 480, []
-    frames = [s[i:i + n * 2] for i in range(0, len(s) - n * 2, n)]
-    frames.sort(key=lambda f: -sum(map(abs, f)))
-    for f in frames[:max(8, len(frames) // 3)]:
-        a = f[:n]; e = sum(x * x for x in a) or 1
-        best = max(range(rate // 400, rate // 65), key=lambda lag: sum(x * y for x, y in zip(a, f[lag:lag + n])) / ((e * (sum(y * y for y in f[lag:lag + n]) or 1)) ** 0.5))
-        found.append(rate / best)
-    return round(sorted(found)[len(found) // 2]) if found else 0
+def speak_item(data, it, res, folder, publish):
+    """Record as much as today allows. publish(result) is called after the first group and again at the end.
+    Returns the passages to forget once everything is safe: none until the recording is whole."""
+    paras = [p.strip() for p in re.split(r"\n\s*\n", it["text"]) if p.strip()] if it.get("text") else res.get("paras")
+    if not paras:
+        if res.get("stage") == "error" and res.get("req") == it["req"]:
+            publish(res)
+            return []
+        raise Stop("There are no words to read yet.")
+    voice, style = it.get("voice"), style_of(it)
+    if voice not in VOICES:
+        raise Stop("Choose a voice first.")
+    split = [sentences(re.sub(r"\s+", " ", p)) for p in paras]
+    parts, timed = chunks(split), {}
+    paths = [part_file(folder, voice, style, text) for _, _, text in parts]
+    # A take is one reading of one text. Its name stays the same as it grows, so the app keeps your place in it.
+    key = hashlib.sha256("\0".join([MODEL, voice, style] + [t for _, _, t in parts]).encode()).hexdigest()[:16]
+    take = res["take"] if res.get("takeKey") == key and res.get("take") else re.sub(r"\D", "", str(it["req"]))[-14:]
+    whole_before = bool(res.get("audio")) and not res.get("share")   # an earlier complete recording stays until this one is complete
+    words = [sum(len(s.split()) for s in sents) for _, sents, _ in parts]
+    made = lambda: next((n for n, p in enumerate(paths) if not os.path.isfile(p)), len(paths))
+    state = {"res": res, "made": res.get("made", 0) if res.get("takeKey") == key else 0}
 
+    def show(**more):
+        """Publish what is finished so far, without ever taking back something that could already be played."""
+        n, old = made(), state["res"]
+        out = {k: old[k] for k in ("photoKey", "pages", "check", "script", "times", "audio", "duration", "voice", "model", "share") if k in old}
+        out.update(id=it["id"], req=it["req"], at=now(), paras=paras, take=take, takeKey=key, made=max(n, state["made"]), of=len(parts), **more)
+        if n == len(parts) or (n > state["made"] and not whole_before):
+            full, times = join_parts(parts[:n], paths, timed)
+            audio = "audio/%s-%s%s.m4a" % (it["id"], take, "" if n == len(parts) else "-p%d" % n)
+            encode(full, os.path.join(data, audio))
+            last = old.get("audio")
+            if last and last != audio and re.fullmatch(r"audio/[a-z0-9-]+\.m4a", last):
+                if os.path.exists(os.path.join(data, last)):
+                    os.remove(os.path.join(data, last))
+                git(data, "rm", "-q", "--cached", "--sparse", "--ignore-unmatch", "--", last, check=False)   # on GitHub old audio is never downloaded
+            out.update(audio=audio, script=first_sentences(split, len(times)), times=times, duration=round(len(full) / RATE, 1), voice=voice, model=MODEL,
+                       share=round(sum(words[:n]) / max(1, sum(words)), 3))
+        if n == len(parts):
+            out["stage"] = "done"
+            for k in ("share", "made", "of", "next", "take", "takeKey"):    # the next reading of these pages is a new take, under a new name
+                out.pop(k, None)
+        state["res"], state["made"] = out, max(n, state["made"])
+        publish(out)
 
-def speak_samples(data):
-    req, index = load(os.path.join(data, "voices", "request.json")), {}
-    def one(name):
-        pcm = ask_gemini(SAMPLE.format(name=name), name, "Read aloud in your natural voice")
-        encode(pcm, os.path.join(data, "voices", name + ".m4a"))
-        return name, {"hz": median_pitch(pcm)}
-    error = None
-    try:
+    started, trouble = made(), None
+    ALLOW.probe = bool(it.get("ask")) and not ALLOW.room()       # "Try now" was tapped: let one request test whether the limit has moved
+    while not trouble:
+        todo = [n for n, p in enumerate(paths) if not os.path.isfile(p)]
+        room = 1 if ALLOW.probe else ALLOW.room()
+        if not todo or not room:
+            break
         with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
-            for name, info in pool.map(one, VOICES):
-                index[name] = info
-    except Stop as e:
-        error = str(e)
-    save(os.path.join(data, "voices", "index.json"), {"req": req.get("req"), "at": now(), "voices": index, "error": error})
+            jobs = [pool.submit(record, paths[n], parts[n][2], voice, style) for n in todo[:min(room, GROUP)]]
+        trouble = next((j.exception() for j in jobs if j.exception()), None)
+        ALLOW.probe = False
+        if not trouble and made() < len(parts) and ALLOW.room() and not state["res"].get("audio"):
+            show(stage="part")                                   # something to play while the rest is recorded
+    if trouble and not isinstance(trouble, Later):
+        raise trouble
+    if trouble and not isinstance(trouble, DayLimit) and made() == started:
+        raise trouble                                            # nothing gained: say so, rather than trying for ever
+    show(stage="part", next=ALLOW.next_run())
+    return set(paths) if made() == len(parts) else []
 
 
 def speak(data, on, folder=None):
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-        for p in glob.glob(os.path.join(folder, "*")):
-            if p.endswith(".new") or time.time() - os.path.getmtime(p) > 14 * 86400:
-                os.remove(p)
+    folder = folder or tempfile.mkdtemp()
+    os.makedirs(folder, exist_ok=True)
+    for p in glob.glob(os.path.join(folder, "*")):
+        if p.endswith(".new") or time.time() - os.path.getmtime(p) > 14 * 86400:
+            os.remove(p)
+    ALLOW.open(data)
     for it in items(data):
-        res = result(data, it)
-        if not wants_voice(it, res):
+        latest = result(data, it)
+        if not wants_voice(it, latest) and not (latest.get("stage") == "part" and latest.get("req") == it.get("req") and ALLOW.room()):
             continue
-        used = set()
+
+        def publish(out):
+            nonlocal latest
+            latest = out
+            save(os.path.join(data, "results", it["id"] + ".json"), out)
+            ALLOW.keep()
+            print("speak", it["id"], out["stage"], out.get("duration", ""), "%s/%s" % (out["made"], out["of"]) if out.get("of") else "", out.get("next") or "", out.get("error", ""))
+            push(data, "Voice: " + it["id"], on)
+
+        finished, error = [], None
         try:
-            out = speak_item(data, it, res, folder, used)
+            finished = speak_item(data, it, latest, folder, publish)
         except Stop as e:
-            out = dict(res, id=it["id"], req=it["req"], stage="error", error=str(e), at=now())
+            error = str(e)
         except Exception as e:                                   # one bad item must not strand the rest
             print("  ", type(e).__name__, e, file=sys.stderr)
-            out = dict(res, id=it["id"], req=it["req"], stage="error", at=now(), error="Something went wrong while making this recording. Tap Try again.")
-        if out["stage"] == "done":
-            out.pop("error", None)
-        save(os.path.join(data, "results", it["id"] + ".json"), out)
-        print("speak", it["id"], out["stage"], out.get("duration", ""), out.get("error", ""))
-        push(data, "Voice: " + it["id"], on)
-        for p in used if out["stage"] == "done" else ():         # the recording is safe now; recording these pages again starts fresh
+            error = "Something went wrong while making this recording. Tap Try again."
+        if error:
+            publish(dict({k: v for k, v in latest.items() if k != "next"}, id=it["id"], req=it["req"], stage="error", error=error, at=now()))
+        for p in finished:                                       # the recording is safe now; recording these pages again starts fresh
             os.remove(p)
-    if wants_samples(data):
-        speak_samples(data)
-        push(data, "Voice samples", on)
 
 
 def main():
@@ -500,7 +573,7 @@ def main():
     if a.stage == "plan":
         all_ = [(i, result(a.data, i)) for i in items(a.data)]
         r = any(wants_reading(i, x) for i, x in all_)
-        s = any(wants_voice(i, x) for i, x in all_) or wants_samples(a.data)
+        s = any(wants_voice(i, x) for i, x in all_)
         line = "read=%s\nspeak=%s\n" % (str(r).lower(), str(s).lower())
         sys.stdout.write(line)
         if os.environ.get("GITHUB_OUTPUT"):
