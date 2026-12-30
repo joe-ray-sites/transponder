@@ -56,14 +56,20 @@
   --md-sys-elevation-2: 0 3px 6px rgba(27,23,16,0.12), 0 2px 4px rgba(27,23,16,0.08);
   --md-sys-elevation-3: 0 6px 12px rgba(27,23,16,0.12), 0 4px 8px rgba(27,23,16,0.08);
 }
-/* ── The phone's own edges ── Bars use --sat (top) and --nav-sab (bottom nav), never env() directly.
-   Opened from the Home Screen, an iPhone blurs a strip reaching about 30px below its status bar, so the header's content sits
-   lower there; and the home bar needs far less than the 34px iOS reserves, so the nav sits closer to the bottom edge.
-   Everywhere else (Safari, Android, computers) both are exactly the plain insets. ── */
-:root { --sat-extra: 0px; --sat: calc(env(safe-area-inset-top, 0px) + var(--sat-extra)); --nav-sab: env(safe-area-inset-bottom, 0px); }
+/* ── The phone's own edges ── Bars use these, never env() or bottom: 0 directly.
+   --bar      height of the top bar's own row
+   --sat      where that row starts
+   --nav-sab  room under the bottom nav
+   --screen   one full screen. The Home Screen app must use lvh: once the keyboard has been up, iOS 27 reports dvh short by the status
+              bar's height, and a page sized to that never scrolls, so iOS never corrects itself and the bottom nav floats 62px up
+   Opened from the Home Screen (iOS 27): the system blurs a strip reaching ~24px below its status bar, whatever the page does, so
+   the row starts just past it and is slimmer to make up for it; the home bar needs less than the 34px iOS reserves.
+   Everywhere else these are the plain insets. ── */
+:root { --bar: 56px; --sat-extra: 0px; --sat: calc(env(safe-area-inset-top, 0px) + var(--sat-extra)); --nav-sab: env(safe-area-inset-bottom, 0px); --screen: 100dvh; }
 @supports (-webkit-touch-callout: none) {
   @media (display-mode: standalone) {
-    :root { --sat-extra: min(env(safe-area-inset-top, 0px), 28px); --nav-sab: max(0px, calc(env(safe-area-inset-bottom, 0px) - 24px)); }
+    :root { --bar: 44px; --sat-extra: min(env(safe-area-inset-top, 0px), 24px); --nav-sab: max(0px, calc(env(safe-area-inset-bottom, 0px) - 24px)); --screen: 100lvh; }
+    .top-app-bar .app-mark { width: 38px; height: 38px; }
   }
 }
 
@@ -77,7 +83,7 @@ body {
      parchment band over the header. The parchment lives on <main class="content"> instead. */
   background: var(--tp-chrome);
   color: var(--md-sys-color-on-background);
-  min-height: 100dvh;
+  min-height: var(--screen);
   overflow-x: hidden;
   transition: background 0.3s, color 0.3s;
 }
@@ -99,7 +105,7 @@ input, select, textarea { font-family: inherit; font-size: 16px; color: inherit;
 .content {
   padding-bottom: calc(96px + var(--nav-sab));
   background: var(--md-sys-color-background);                        /* the page (see body) */
-  min-height: calc(100dvh - 56px - var(--sat));    /* + the top bar = one screen */
+  min-height: calc(var(--screen) - var(--bar) - var(--sat));    /* + the top bar = one screen */
   transition: background 0.3s;
 }
 .section { display: none; }
@@ -244,7 +250,7 @@ input, select, textarea { font-family: inherit; font-size: 16px; color: inherit;
   background: var(--tp-chrome);
   color: var(--tp-on-chrome);
   box-shadow: var(--md-sys-elevation-2);
-  height: calc(56px + var(--sat));
+  height: calc(var(--bar) + var(--sat));
   padding: var(--sat) 8px 0 16px;
   display: flex;
   align-items: center;
@@ -303,7 +309,7 @@ input, select, textarea { font-family: inherit; font-size: 16px; color: inherit;
 @keyframes tpMenuDrop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .header-menu {
   position: fixed;
-  top: calc(56px + var(--sat) + 6px);
+  top: calc(var(--bar) + var(--sat) + 6px);
   right: 8px;
   width: min(260px, calc(100vw - 16px));
   z-index: 1200;
@@ -560,7 +566,7 @@ input, select, textarea { font-family: inherit; font-size: 16px; color: inherit;
 /* Player: sticks under the header while the chapter list scrolls beneath it */
 .listen-player {
   position: sticky;
-  top: calc(56px + var(--sat) + 8px);
+  top: calc(var(--bar) + var(--sat) + 8px);
   z-index: 20;
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
@@ -830,7 +836,7 @@ html.tp-words-open .lnp-words { display: flex; flex-direction: column; flex: 1; 
 @media not all and (min-width: 744px) and (min-height: 500px) {
   html.tp-words-open .listen-player {
     position: fixed; z-index: 90;
-    top: calc(56px + var(--sat)); bottom: calc(80px + var(--nav-sab)); left: 0; right: 0;
+    top: calc(var(--bar) + var(--sat)); bottom: calc(80px + var(--nav-sab)); left: 0; right: 0;
     margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none;
   }
 }
@@ -1015,7 +1021,7 @@ html.tp-words-open .listen-player .lnp-eyebrow { display: none; }
 /* ── Desktop and iPad: the nav becomes a left rail; phones are untouched ── */
 @media (min-width: 744px) and (min-height: 500px) {
   body { background: var(--md-sys-color-background); }
-  .bottom-nav { top: calc(56px + var(--sat)); right: auto; width: 96px; height: auto; flex-direction: column; justify-content: flex-start; gap: 6px; padding: 18px 0; }
+  .bottom-nav { top: calc(var(--bar) + var(--sat)); right: auto; width: 96px; height: auto; flex-direction: column; justify-content: flex-start; gap: 6px; padding: 18px 0; }
   .nav-tab { flex: 0 0 72px; padding: 8px 0; }
   .nav-tab .nav-indicator { top: 8px; }
   .nav-tab .nav-label { margin-top: 6px; }
@@ -1031,17 +1037,17 @@ html.tp-words-open .listen-player .lnp-eyebrow { display: none; }
   .tray { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .drop-hint { display: block; font-size: 14px; line-height: 1.4; color: var(--md-sys-color-on-surface-variant); margin-top: 4px; font-family: var(--font-sans); font-weight: 400; }
   .lib-books { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); align-items: start; }
-  html.tp-words-open .listen-player { position: fixed; z-index: 90; top: calc(56px + var(--sat)); left: 96px; right: 0; bottom: 0; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; }
+  html.tp-words-open .listen-player { position: fixed; z-index: 90; top: calc(var(--bar) + var(--sat)); left: 96px; right: 0; bottom: 0; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; }
   html.tp-words-open .lnp-main { padding: 12px 24px 10px; }
   html.tp-words-open .lnp-tools { top: 16px; right: 22px; }
   .lw-page { font-size: 23px; }
 }
 @media (min-width: 1000px) and (min-height: 500px) {
   .listen-split { display: grid; grid-template-columns: minmax(340px, 2fr) 3fr; gap: 24px; align-items: start; }
-  .listen-split .listen-player { top: calc(56px + var(--sat) + 20px); padding: 22px; }
+  .listen-split .listen-player { top: calc(var(--bar) + var(--sat) + 20px); padding: 22px; }
   .listen-split .lnp-title { white-space: normal; font-size: 24px; margin: 10px 0 18px; padding-right: 0; }
   .listen-split .lnp-tools { top: 16px; right: 18px; }
-  html.tp-words-open .listen-split .listen-player { padding: 0; top: calc(56px + var(--sat)); }
+  html.tp-words-open .listen-split .listen-player { padding: 0; top: calc(var(--bar) + var(--sat)); }
 }
 
 /* ── Colorblind Mode: always last ── */
