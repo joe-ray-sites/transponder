@@ -989,8 +989,7 @@ button.row:active { transform: scale(.99); }
 .voice-play { width: 44px; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--md-sys-color-primary); }
 .voice[data-on="1"] .voice-play { color: var(--tp-chrome-accent); }
 select.field { -webkit-appearance: none; appearance: none; padding-right: 40px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%235b5648' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 16px center; }
-.plan { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.45; background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-surface); border-radius: 14px; padding: 12px 14px; margin: 0 0 14px; }
-.plan .material-symbols-rounded { color: var(--md-sys-color-primary); font-size: 22px; flex-shrink: 0; }
+.send-note { font-size: 14px; line-height: 1.4; color: var(--md-sys-color-on-surface-variant); margin: 0 0 10px; }
 .sheet-foot { position: sticky; bottom: calc(-24px - env(safe-area-inset-bottom, 0px)); margin: 4px -18px calc(-24px - env(safe-area-inset-bottom, 0px)); padding: 12px 18px calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--md-sys-color-surface); border-top: 1px solid var(--md-sys-color-outline-variant); }
 .sheet-foot .btn-row .btn { flex: 1 1 0; min-width: 0; padding-left: 8px; padding-right: 8px; letter-spacing: .04em; white-space: nowrap; }
 .words-box { width: 100%; min-height: 46vh; resize: vertical; font-family: var(--font-serif); font-size: 18px; line-height: 1.6; }
@@ -1350,6 +1349,12 @@ function planFor(it, pages) {                    // { today: 0..1 of it recorded
   const now = Math.min(need, Math.max(0, a.left - queued));
   return { today: now / need, nights: now >= need ? 0 : Math.ceil((need - now + Math.max(0, queued - a.left)) / Math.max(1, a.limit)) };
 }
+/* Beside the button that sends: what goes to Google, and what it uses. */
+function sendWords(it, pages) {
+  if (it && status(it).k === 'part') return '<b>Already in line.</b> The ' + (res(it).made ? 'rest of the ' : '') + 'words go to Google after ' + clock(res(it).next) + ', using what you save here.' + (res(it).made ? ' Changing the voice starts the recording over.' : '');
+  const a = allowance(), plan = planWords(it, pages), n = needs(it, pages);
+  return '<b>Send to Google</b> has the words (not the photos) read aloud by Google’s voice service. ' + (a.limit === null ? 'Google may charge for it.' : plan || 'It uses about ' + n + ' of the ' + a.left + ' free requests left today.') + (!plan && it && playable(it) ? ' The new recording replaces the one you have.' : '');
+}
 function planWords(it, pages) {
   const p = planFor(it, pages), of = it ? (it.photos || []).length : pages, n = Math.floor(p.today * of), later = p.nights > 1 ? 'over the next ' + p.nights + ' nights' : 'overnight';
   if (p.nights && it && playable(it) && !res(it).share) return 'Google’s free daily allowance won’t cover all of this today. The recording you have keeps playing until the new one is finished ' + later + '.';
@@ -1494,8 +1499,9 @@ function openSetup(id) {
     '<div class="fs"><span class="eyebrow">Voice</span><div class="seg" style="margin-top:8px" id="fGender"></div><div class="voices" id="fVoices"></div><small>Tap a speaker to hear Google’s own clip of that voice. It’s free.</small></div>' +
     '<div class="fs" id="fDelivery"></div>' +
     '<label class="fl"><span>Anything else?</span><input class="field" id="fNote" maxlength="200" value="' + esc(it ? it.note || '' : '') + '" placeholder="Such as: a light British accent" autocomplete="off"></label>' +
-    (planWords(it, count) ? '<p class="plan">' + sym('bedtime') + '<span>' + planWords(it, count) + '</span></p>' : '') +
-    '<div class="sheet-foot"><p class="form-err" id="formErr" role="alert"></p><div class="btn-row"><button class="btn btn-house" type="button" onclick="submitSetup(this,true)">' + (it && playable(it) ? 'Record again' : 'Read it to me') + '</button><button class="btn btn-quiet" type="button" onclick="submitSetup(this,false)">' + (it ? 'Just save' : 'Save for later') + '</button></div></div>' });
+    '<div class="sheet-foot"><p class="form-err" id="formErr" role="alert"></p><p class="send-note" id="sendNote">' + sendWords(it, count) + '</p><div class="btn-row">' + (it && status(it).k === 'part'
+      ? '<button class="btn btn-house" type="button" aria-describedby="sendNote" onclick="submitSetup(this,false)">Save changes</button>'
+      : '<button class="btn btn-house" type="button" aria-describedby="sendNote" onclick="submitSetup(this,true)">Send to Google</button><button class="btn btn-quiet" type="button" onclick="submitSetup(this,false)">' + (it ? 'Just save' : 'Save for later') + '</button>') + '</div></div>' });
   drawVoices(); drawDelivery();
   const on = $('fVoices').querySelector('[data-on="1"]'); if (on) $('fVoices').scrollTop = on.offsetTop - $('fVoices').offsetTop - 8;
 }
@@ -1536,7 +1542,7 @@ function submitSetup(btn, go) {
     S.books = books; S.items[it.id] = it; tray = tray.filter(t => !sent.includes(t)); await saveTray();
     lsSet('tp-book', b); if (F.voice) lsSet('tp-voice', { voice: F.voice, pitch: F.pitch, pace: F.pace, style: F.style });
     closeSheet(); render(); poll();
-    if (go) { goToTab('capture'); toast(!wait.nights ? 'On its way. You can close the app; it’ll be here when you’re back.' : wait.today ? 'On its way. The first part will be ready in a few minutes, the rest overnight.' : 'Saved in line. It’ll be recorded overnight.'); } else toast('Saved.');
+    if (go) { goToTab('capture'); toast(!wait.nights ? 'On its way to Google. You can close the app; it’ll be here when you’re back.' : wait.today ? 'On its way to Google. The first part will be ready in a few minutes, the rest overnight.' : 'Saved in line. It’ll be recorded overnight.'); } else toast('Saved.');
   });
 }
 
