@@ -34,11 +34,13 @@ let straight = { (s: String) in s.replacingOccurrences(of: "’", with: "'").rep
 // Misreads this engine makes on book type, and dashes it flattens to hyphens.
 func tidy(_ input: String) -> String {
   var s = straight(input).replacingOccurrences(of: "ı", with: "i").replacingOccurrences(of: "→", with: "—")
+  s = sub(s, #"(?<=\p{L})\s?=(?=\s|\p{L}|$)"#, "—")                  // a dash read as an equals sign
+  s = sub(s, #"(?<=[.!?,;])\s\*(?=\s|$)|^\*\s(?=\p{L})"#, "")        // a speck read as an asterisk
   s = sub(s, #"\bT(d|'d)\b"#, "I'd")
   s = sub(s, #"\bT'(ll|m|ve)\b"#, "I'$1")
   s = sub(s, #"\bTe's\b"#, "It's")
   s = sub(s, #"(?<=^|\s)i(?=\s|$)"#, "I")
-  s = sub(s, #"\s+[-–]\s*|(?<=\w)[-–]\s+"#, "—")
+  s = sub(s, #"\s+[-–—]\s*|(?<=\w)[-–—]\s+"#, "—")
   let joiners = "and|but|or|I|it's|if|in|that|which|who|he|she|we|they|you|the|a|an|yet|not|as|for|to|so|because|um|er|then|when|what|is|was|are"
   s = sub(s, "(?<![-\\w'])([\\w']+)-(?=(?:\(joiners))\\b(?![-']))", "$1—")
   s = sub(s, #"\.\s?\.\s?[.*]+"#, "…")
