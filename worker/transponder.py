@@ -56,6 +56,10 @@ class DayLimit(Later):
     """Google won't take any more requests today."""
 
 
+class Cancelled(Exception):
+    """The reader took this capture out of the library while it was being worked on."""
+
+
 class Allowance:
     """Google's limits and how much of today's is used, so a run is planned before anything is sent. Shared by every worker.
     A limit of None means Google has shown there isn't one worth planning around (billing is on)."""
@@ -197,19 +201,53 @@ def git(data, *args, check=True):
     return subprocess.run(["git", "-C", data] + list(args), check=check, capture_output=True, text=True)
 
 
-def push(data, message, on):
+def push(data, message, on, it=None):
+    """Save to the library. Raises Cancelled if `it` has been taken out of it meanwhile."""
     if not on:
+        if it and cancelled(data, it, on):
+            raise Cancelled
         return
-    git(data, "add", "--sparse", "--", *[d for d in ("results", "audio", "usage.json") if os.path.exists(os.path.join(data, d))])
+    full = lambda p: os.path.isfile(p) or (os.path.isdir(p) and os.listdir(p))
+    git(data, "add", "--sparse", "--", *[d for d in ("results", "audio", "usage.json") if full(os.path.join(data, d))])
     if git(data, "diff", "--cached", "--quiet", check=False).returncode == 0:
         return
     git(data, "commit", "-m", message)
     for attempt in range(6):
         if git(data, "push", check=False).returncode == 0:
             return
+        if it and cancelled(data, it, on):                       # a removal always gets here: it moved the library on, so the push was refused
+            raise Cancelled
         time.sleep(1 + attempt * 2)
-        git(data, "pull", "--rebase")
+        if git(data, "pull", "--rebase", check=False).returncode:
+            git(data, "rebase", "--abort", check=False)
     raise SystemExit("could not push to the library")
+
+
+def cancelled(data, it, on):
+    """Has this capture been removed since the run began? The checkout is as old as the run, so ask GitHub. No answer counts as no."""
+    name = "items/%s.json" % it["id"]
+    if not on:
+        return not os.path.isfile(os.path.join(data, name))
+    if git(data, "fetch", "-q", "origin", "main", check=False).returncode:
+        return False
+    found = git(data, "ls-tree", "--name-only", "FETCH_HEAD", "--", name, check=False)
+    return found.returncode == 0 and not found.stdout.strip()
+
+
+def drop(data, it, on):
+    """Leave nothing of a removed capture behind. The app deleted what it could see; this run may have added to that since."""
+    mine = re.compile(r"results/%s\.json|audio/%s-\d+(-p\d+)?\.m4a" % (it["id"], it["id"])).fullmatch
+    if on:
+        git(data, "reset", "-q", "--hard", "FETCH_HEAD")         # let go of anything about it that was never pushed
+        for name in filter(mine, git(data, "ls-tree", "-r", "--name-only", "HEAD", "--", "results", "audio").stdout.split("\n")):
+            git(data, "rm", "-q", "--cached", "--sparse", "--ignore-unmatch", "--", name)
+    for d in ("results", "audio"):
+        for f in glob.glob(os.path.join(data, d, "*")):
+            if mine(d + "/" + os.path.basename(f)):
+                os.remove(f)
+    ALLOW.keep()                                                 # what was already sent still counts against today
+    print("cancelled", it["id"])
+    push(data, "Cancelled: " + it["id"], on)
 
 
 # ── photos -> words ─────────────────────────────────────────────────────────
@@ -229,6 +267,9 @@ def read(data, ocr, on):
     for it in items(data):
         res = result(data, it)
         if not wants_reading(it, res):
+            continue
+        if cancelled(data, it, on):
+            drop(data, it, on)
             continue
         out = {"id": it["id"], "req": it.get("req"), "photoKey": photo_key(it), "at": now()}
         paths = [os.path.join(data, p) for p in it["photos"]]
@@ -252,7 +293,10 @@ def read(data, ocr, on):
                 out.update(stage="error", error="No words were found in these photos. Try again closer, with more light.")
         save(os.path.join(data, "results", it["id"] + ".json"), out)
         print("read", it["id"], out["stage"], sum(len(t.split()) for t in out.get("paras", [])), "words")
-        push(data, "Words: " + it["id"], on)
+        try:
+            push(data, "Words: " + it["id"], on, it)
+        except Cancelled:
+            drop(data, it, on)
 
 
 # ── words -> voice ──────────────────────────────────────────────────────────
@@ -464,8 +508,9 @@ def first_sentences(split, count):
     return out
 
 
-def speak_item(data, it, res, folder, publish):
-    """Record as much as today allows. publish(result) is called after the first group and again at the end.
+def speak_item(data, it, res, folder, publish, check=lambda: None, passages=None):
+    """Record as much as today allows. publish(result) is called after the first group and again at the end; check() before every
+    group, and raises Cancelled if the capture is gone. `passages` is filled with the files this recording is made from.
     Returns the passages to forget once everything is safe: none until the recording is whole."""
     paras = [p.strip() for p in re.split(r"\n\s*\n", it["text"]) if p.strip()] if it.get("text") else res.get("paras")
     if not paras:
@@ -479,6 +524,8 @@ def speak_item(data, it, res, folder, publish):
     split = [sentences(re.sub(r"\s+", " ", p)) for p in paras]
     parts, timed = chunks(split), {}
     paths = [part_file(folder, voice, style, text) for _, _, text in parts]
+    if passages is not None:
+        passages[:] = paths
     # A take is one reading of one text. Its name stays the same as it grows, so the app keeps your place in it.
     key = hashlib.sha256("\0".join([MODEL, voice, style] + [t for _, _, t in parts]).encode()).hexdigest()[:16]
     take = res["take"] if res.get("takeKey") == key and res.get("take") else re.sub(r"\D", "", str(it["req"]))[-14:]
@@ -517,6 +564,7 @@ def speak_item(data, it, res, folder, publish):
         room = 1 if ALLOW.probe else ALLOW.room()
         if not todo or not room:
             break
+        check()                                                  # requests are scarce: none for something nobody wants any more
         with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
             jobs = [pool.submit(record, paths[n], parts[n][2], voice, style) for n in todo[:min(room, GROUP)]]
         trouble = next((j.exception() for j in jobs if j.exception()), None)
@@ -549,18 +597,28 @@ def speak(data, on, folder=None):
             save(os.path.join(data, "results", it["id"] + ".json"), out)
             ALLOW.keep()
             print("speak", it["id"], out["stage"], out.get("duration", ""), "%s/%s" % (out["made"], out["of"]) if out.get("of") else "", out.get("next") or "", out.get("error", ""))
-            push(data, "Voice: " + it["id"], on)
+            push(data, "Voice: " + it["id"], on, it)
 
-        finished, error = [], None
+        def check():
+            if cancelled(data, it, on):
+                raise Cancelled
+
+        finished, passages, error = [], [], None
         try:
-            finished = speak_item(data, it, latest, folder, publish)
-        except Stop as e:
-            error = str(e)
-        except Exception as e:                                   # one bad item must not strand the rest
-            print("  ", type(e).__name__, e, file=sys.stderr)
-            error = "Something went wrong while making this recording. Tap Try again."
-        if error:
-            publish(dict({k: v for k, v in latest.items() if k != "next"}, id=it["id"], req=it["req"], stage="error", error=error, at=now()))
+            try:
+                finished = speak_item(data, it, latest, folder, publish, check, passages)
+            except Cancelled:
+                raise
+            except Stop as e:
+                error = str(e)
+            except Exception as e:                               # one bad item must not strand the rest
+                print("  ", type(e).__name__, e, file=sys.stderr)
+                error = "Something went wrong while making this recording. Tap Try again."
+            if error:
+                publish(dict({k: v for k, v in latest.items() if k != "next"}, id=it["id"], req=it["req"], stage="error", error=error, at=now()))
+        except Cancelled:
+            drop(data, it, on)
+            finished = [p for p in passages if os.path.isfile(p)]
         for p in finished:                                       # the recording is safe now; recording these pages again starts fresh
             os.remove(p)
 

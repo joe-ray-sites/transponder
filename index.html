@@ -891,6 +891,7 @@ html.tp-words-open .lnp-words { display: flex; flex-direction: column; flex: 1; 
 .btn[disabled] { opacity: .45; pointer-events: none; }
 .btn-quiet { box-shadow: none; }
 .btn-sm { font-size: 13px; padding: 10px 16px; }
+.btn-danger { color: var(--md-sys-color-error); }
 .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
 .btn-row .btn { flex: 1 1 150px; }
 .link-btn { font-family: var(--font-sans); font-size: 15px; font-weight: 600; color: var(--md-sys-color-primary); text-decoration: underline; text-underline-offset: 3px; min-height: 44px; padding: 0 4px; }
@@ -937,6 +938,8 @@ body.is-dropping .adder--light { box-shadow: inset 0 0 0 3px var(--md-sys-color-
 .rows { display: flex; flex-direction: column; gap: 8px; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px 12px 10px 10px; border-radius: 14px; background: var(--md-sys-color-surface-container); text-align: left; border: 1.5px solid transparent; transition: transform .1s; -webkit-tap-highlight-color: transparent; }
 button.row:active { transform: scale(.99); }
+.row-box { background: var(--md-sys-color-surface-container); border-radius: 14px; }
+.row-cancel { display: block; margin: -8px 0 2px 58px; }
 .row:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 2px; }
 .row-ic { width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
 .row-ic .material-symbols-rounded { font-size: 22px; }
@@ -1473,7 +1476,12 @@ async function media(path, type) {
 }
 const photoType = p => /\.hei[cf]$/i.test(p) ? 'image/heic' : /\.png$/i.test(p) ? 'image/png' : 'image/jpeg';
 function hydrate(root) { root.querySelectorAll('img[data-path]').forEach(im => { const p = im.dataset.path; im.removeAttribute('data-path'); media(p, photoType(p)).then(u => { im.src = u; }).catch(() => { im.alt = 'Photo not available offline'; }); }); }
-async function forget(paths) { const s = 'caches' in window && await caches.open('tp-media').catch(() => null); paths.forEach(p => { if (s) s.delete(location.origin + '/tp-media/' + p); if (urls[p]) { URL.revokeObjectURL(urls[p]); delete urls[p]; } }); }
+async function forgetItem(id) {                 // every photo and recording of it kept on this device
+  const mine = p => p.startsWith('photos/' + id + '/') || p.startsWith('audio/' + id + '-'), at = '/tp-media/';
+  Object.keys(urls).filter(mine).forEach(p => { URL.revokeObjectURL(urls[p]); delete urls[p]; });
+  const s = 'caches' in window && await caches.open('tp-media').catch(() => null);
+  if (s) for (const k of await s.keys()) { const p = new URL(k.url).pathname; if (p.startsWith(at) && mine(p.slice(at.length))) s.delete(k); }
+}
 
 /* ── Where a capture stands ───────────────────────────────────────────── */
 function status(it) {
@@ -1636,7 +1644,7 @@ function row(it, extra) {
   const sub = s.k === 'done' ? [it.voice, r.duration ? fmt(r.duration) : ''].filter(Boolean).join(' · ') : s.t;
   return '<button class="row" type="button" onclick="openItem(\'' + it.id + '\')"><span class="row-ic' + (ic[1] ? ' row-ic--' + ic[1] : '') + '">' + sym(ic[0]) + '</span><span class="row-text">' + (extra ? '<span class="row-over">' + esc(bookTitle(it)) + '</span>' : '') + '<span class="row-title">' + esc(it.title) + '</span><span class="row-sub' + (s.k === 'bad' ? ' row-sub--bad' : '') + '">' + esc(sub) + '</span>' + ((it.tags || []).length ? '<span class="tags">' + it.tags.map(t => '<span class="tag">' + esc(t) + '</span>').join('') + '</span>' : '') + '</span><span class="material-symbols-rounded row-go" aria-hidden="true">chevron_right</span></button>';
 }
-function renderWorks() { const w = items().filter(i => status(i).k !== 'done'); $('worksPanel').hidden = !w.length; $('works').innerHTML = w.map(i => row(i, true)).join(''); }
+function renderWorks() { const w = items().filter(i => status(i).k !== 'done'); $('worksPanel').hidden = !w.length; $('works').innerHTML = w.map(i => '<div class="row-box">' + row(i, true) + '<button class="link-btn link-btn--danger row-cancel" type="button" onclick="askRemove(\'' + i.id + '\')" aria-label="Cancel ' + esc(i.title) + '">Cancel</button></div>').join(''); }
 
 /* ── Setup: book, title, tags, voice. One form for new pages (it = null) and saved captures ── */
 let F = null, sampler = null;
@@ -1716,10 +1724,11 @@ function openItem(id) {
   if (s.k === 'part') btns.push('<button class="btn btn-quiet" type="button" onclick="retry(this,\'' + id + '\',true)">Try now</button>');
   if (s.k !== 'busy') btns.push('<button class="btn ' + (s.k === 'ready' ? 'btn-house' : 'btn-quiet') + '" type="button" onclick="openSetup(\'' + id + '\')">' + (s.k === 'ready' ? 'Choose a voice' : 'Voice and details') + '</button>');
   if (ps.length && s.k !== 'busy') btns.push('<button class="btn btn-quiet" type="button" onclick="openEdit(\'' + id + '\')">Edit words</button>');
+  if (s.k !== 'done') btns.push('<button class="btn btn-quiet btn-danger" type="button" onclick="askRemove(\'' + id + '\')">Cancel and delete</button>');
   openSheet({ title: it.title, html: '<p class="facts">' + esc(facts) + '</p><p class="form-err" id="formErr" role="alert">' + (s.k === 'bad' ? esc(s.t) : '') + '</p>' + (s.k === 'busy' || s.k === 'part' ? '<p class="facts"><b>' + esc(s.t) + '</b>' + (s.k === 'part' ? ' It carries on by itself; there’s nothing to do. If you’ve turned on billing with Google, tap Try now.' : '') + '</p>' : '') + '<div class="btn-row" style="margin-bottom:16px">' + btns.join('') + '</div>' +
     ((it.photos || []).length ? '<div class="strip">' + it.photos.map((p, i) => '<button type="button" onclick="openPhoto(\'' + id + '\',' + i + ')" aria-label="See photo ' + (i + 1) + '"><img data-path="' + esc(p) + '" alt=""></button>').join('') + '</div>' : '') +
     (ps.length ? '<span class="eyebrow">The words</span>' + (check.length ? '<p class="facts" style="margin:6px 0 0">' + plural(check.length, 'word') + ' may be misread, marked below.</p>' : '') + '<div class="words-view" tabindex="0">' + body.split('\n\n').map(p => '<p>' + p + '</p>').join('') + '</div>' : '') +
-    '<div class="btn-row"><button class="btn btn-sm btn-quiet" type="button" onclick="reorder(this,\'' + id + '\',-1)">Move earlier</button><button class="btn btn-sm btn-quiet" type="button" onclick="reorder(this,\'' + id + '\',1)">Move later</button></div><p style="text-align:center;margin-top:10px"><button class="link-btn link-btn--danger" type="button" onclick="askRemove(\'' + id + '\')">Remove from library</button></p>' });
+    '<div class="btn-row"><button class="btn btn-sm btn-quiet" type="button" onclick="reorder(this,\'' + id + '\',-1)">Move earlier</button><button class="btn btn-sm btn-quiet" type="button" onclick="reorder(this,\'' + id + '\',1)">Move later</button></div>' + (s.k === 'done' ? '<p style="text-align:center;margin-top:10px"><button class="link-btn link-btn--danger" type="button" onclick="askRemove(\'' + id + '\')">Remove from library</button></p>' : '') });
   hydrate($('tp-sheet-body'));
 }
 function openPhoto(id, i) { const it = S.items[id]; openSheet({ title: 'Photo ' + (i + 1) + ' of ' + it.photos.length, html: '<p><button class="link-btn" type="button" onclick="openItem(\'' + id + '\')">Back to ' + esc(it.title) + '</button></p><img class="photo-full" data-path="' + esc(it.photos[i]) + '" alt="The photographed page">' }); hydrate($('tp-sheet-body')); }
@@ -1736,13 +1745,29 @@ function reorder(btn, id, d) {
   if (!other) { toast(d < 0 ? 'It’s already first.' : 'It’s already last.'); return; }
   busyButton(btn, 'Moving…', async () => { const a = Object.assign({}, me, { order: other.order || 0 }), b = Object.assign({}, other, { order: me.order || 0 }); if (a.order === b.order) a.order += d; await commit('Move: ' + me.title, [a, b].map(i => ({ path: 'items/' + i.id + '.json', json: i }))); S.items[a.id] = a; S.items[b.id] = b; render(); toast('Moved ' + (d < 0 ? 'before “' : 'after “') + other.title + '”.'); });
 }
-function askRemove(id) { const it = S.items[id]; openSheet({ title: 'Remove “' + it.title + '”?', html: '<p class="facts">Its photos, words and recording leave your library on every device.</p><p class="form-err" id="formErr" role="alert"></p><div class="btn-row"><button class="btn btn-house" type="button" onclick="removeItem(this,\'' + id + '\')">Remove</button><button class="btn btn-quiet" type="button" onclick="openItem(\'' + id + '\')">Keep it</button></div>' }); }
-function removeItem(btn, id) { busyButton(btn, 'Removing…', async () => {
-  await pull(); const it = S.items[id], r = res(it || { id }), files = [...((it && it.photos) || []), ...(r.audio ? [r.audio] : [])];
-  if (it) await commit('Remove: ' + it.title, files.concat('items/' + id + '.json', S.results[id] ? 'results/' + id + '.json' : []).map(path => ({ path, gone: true })));
-  if (P.id === id) { if (P.audio) P.audio.pause(); P.id = null; }
-  delete S.items[id]; delete S.results[id]; forget(files); closeSheet(); render(); toast('Removed.');
+/* Cancelling a project in the works and removing a finished one are the same act: everything of it goes. The worker notices on its own
+   that the item is gone, and stops before its next requests (see cancelled() in transponder.py). */
+function askRemove(id) {
+  const it = S.items[id]; if (!it) return;
+  const r = res(it), done = status(it).k === 'done', n = (it.photos || []).length;
+  const what = [n ? plural(n, 'photo') : '', it.text || r.paras ? 'words' : '', playable(it) ? (r.share ? 'the part already recorded' : done ? 'recording' : 'the recording you already have') : ''].filter(Boolean);
+  const list = what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0] || 'pages';
+  openSheet({ title: (done ? 'Remove “' : 'Cancel “') + it.title + '”?', html: '<p class="facts">This deletes its ' + list + ' from your library, on every device.' + (!done && it.req ? ' Nothing more goes to Google.' : '') + ' There’s no undo.</p><p class="form-err" id="formErr" role="alert"></p><div class="btn-row"><button class="btn btn-house" type="button" onclick="removeItem(this,\'' + id + '\')">' + (done ? 'Remove' : 'Delete it') + '</button><button class="btn btn-quiet" type="button" onclick="' + (done ? 'openItem(\'' + id + '\')' : 'closeSheet()') + '">Keep it</button></div>' });
+}
+function removeItem(btn, id) { const done = S.items[id] && status(S.items[id]).k === 'done'; busyButton(btn, done ? 'Removing…' : 'Cancelling…', async () => {
+  for (let i = 0; ; i++) {
+    await pull();
+    try { await takeOut(id); break; } catch (e) { if (e.status !== 422 || i > 3) throw e; S.oid = null; }   // the worker swapped a file just then: look again
+  }
+  if (P.id === id) { if (P.audio) P.audio.pause(); P.id = null; document.title = 'Transponder'; if ('mediaSession' in navigator) navigator.mediaSession.metadata = null; if (W.open) closeWords(); }
+  delete S.items[id]; delete S.results[id]; kv.set('state', S).catch(() => {}); forgetItem(id); closeSheet(); render(); toast(done ? 'Removed.' : 'Cancelled. Its pages are gone.');
+  pull().then(() => { if (!S.items[id]) return takeOut(id); }).catch(() => {});                             // the worker may have saved more while we were deleting
 }); }
+async function takeOut(id) {
+  const it = S.items[id], r = S.results[id]; if (!it && !r) return;
+  await commit('Remove: ' + (it ? it.title : id), [...(it ? [...(it.photos || []), 'items/' + id + '.json'] : []), ...(r ? ['results/' + id + '.json', ...(r.audio ? [r.audio] : [])] : [])].map(path => ({ path, gone: true })));
+  delete S.items[id]; delete S.results[id];
+}
 
 /* ── Library ──────────────────────────────────────────────────────────── */
 let libTag = null;
