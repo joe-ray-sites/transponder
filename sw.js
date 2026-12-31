@@ -1,7 +1,7 @@
 // Transponder: offline app shell. Photos and recordings live in their own cache ('tp-media'), kept by the page itself.
 // Every joe-ray-sites app shares one origin, so only old 'tp-v*' caches are ever deleted. Bump CACHE on every change.
-const CACHE = 'tp-v4';
-const SHELL = ['./', 'index.html', 'manifest.json', 'assets/icon-192.png', 'assets/icon-512.png', 'assets/apple-touch-icon.png'];
+const CACHE = 'tp-v5';
+const SHELL = ['./', 'index.html', 'manifest.json', 'assets/icon-192.png', 'assets/icon-512.png', 'assets/apple-touch-icon.png', 'assets/scene/scene.js', 'assets/scene/three.module.min.js'];
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(new Request(u, { cache: 'reload' })).catch(err => console.warn('[sw] skip', u, err))))));

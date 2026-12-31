@@ -1020,6 +1020,88 @@ html.tp-words-open .listen-player .lnp-eyebrow { display: none; }
 @media (max-width: 359px) { .voices { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .toast, .adder, .row, .lw-s { transition: none; } .row-ic--wait .material-symbols-rounded { animation: none; } .section.active { animation: none; } }
 
+/* ── Home ── a dark stage with the live mark, then the three steps */
+.nav-tab--home { display: none; }                                      /* phones get Home from the mark and the menu */
+.hero { position: relative; overflow: hidden; color: var(--tp-on-chrome); background: radial-gradient(120% 80% at 50% 34%, #13373E 0%, var(--tp-stage) 72%); }
+.hero-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; }
+.hero.is-3d .hero-canvas { opacity: 1; }
+.hero.is-3d .hero-mark svg, .hero.is-due .hero-mark svg { opacity: 0; }      /* due: the loading screen's mark is on its way */
+.hero-in { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding: clamp(96px, calc(var(--screen) * .162), 150px) 24px 26px; min-height: min(640px, calc(var(--screen) - var(--bar) - var(--sat) - 262px - var(--nav-sab))); }
+.hero-mark { width: clamp(132px, 40vw, 172px); aspect-ratio: 1; border-radius: 50%; color: var(--tp-metal); flex-shrink: 0; -webkit-tap-highlight-color: transparent; }
+.hero-mark svg { display: block; width: 100%; height: 100%; }
+.hero-text { margin-top: auto; padding-top: 22px; max-width: 460px; }
+.hero-title { font-family: var(--font-serif); font-weight: 600; font-size: clamp(34px, 10vw, 44px); line-height: 1.08; letter-spacing: -0.015em; text-wrap: balance; }
+.hero-lead { font-size: 17px; line-height: 1.5; color: var(--tp-chrome-muted); margin: 12px 0 20px; text-wrap: pretty; }
+.hero-now { font-size: 14px; line-height: 1.4; color: var(--tp-chrome-muted); margin-top: 12px; }
+.hero-now:empty { display: none; }
+.hero .btn:focus-visible { outline-color: var(--tp-on-chrome); }
+
+.walk-head { padding: 0 2px 16px; }
+.walk-head .display { margin: 0; }
+.walk { list-style: none; display: grid; gap: 16px; margin-bottom: 16px; }
+.walk-card { background: var(--md-sys-color-surface); border-radius: 16px; box-shadow: var(--md-sys-elevation-1); overflow: hidden; display: flex; flex-direction: column; }
+.walk-art { height: 132px; flex-shrink: 0; background: var(--tp-stage); color: var(--tp-on-chrome); position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.walk-body { padding: 16px 18px 18px; display: flex; flex-direction: column; align-items: flex-start; flex: 1; }
+.walk-body h3 { font-family: var(--font-serif); font-size: 21px; font-weight: 600; line-height: 1.2; display: flex; align-items: center; gap: 10px; }
+.walk-n { width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-size: 15px; font-weight: 600; background: var(--md-sys-color-primary-container); color: var(--md-sys-color-primary); }
+.walk-card.is-next .walk-n { background: var(--tp-metal); color: var(--tp-metal-on); }
+.walk-body p { font-size: 16px; line-height: 1.5; color: var(--md-sys-color-on-surface-variant); margin-top: 8px; }
+.walk-body .walk-note { font-size: 14px; line-height: 1.45; color: var(--md-sys-color-on-surface); }
+.walk-body .walk-note:empty { display: none; }
+.walk-body .btn { margin-top: 14px; }
+.home-foot { text-align: center; }
+
+/* step 1: a page under the camera */
+.art-page { width: 78px; height: 98px; border-radius: 3px; background: #F7EFDC; padding: 13px 11px; display: grid; align-content: space-between; transform: rotate(-3deg); }
+.art-page i { height: 3px; border-radius: 2px; background: #5E5443; opacity: .6; }
+.art-page i:nth-child(3n) { width: 82%; } .art-page i:last-child { width: 46%; }
+.art-frame { position: absolute; width: 128px; height: 112px; background: linear-gradient(var(--tp-chrome-accent), var(--tp-chrome-accent)) 0 0/20px 3px, linear-gradient(var(--tp-chrome-accent), var(--tp-chrome-accent)) 0 0/3px 20px, linear-gradient(var(--tp-chrome-accent), var(--tp-chrome-accent)) 100% 0/20px 3px, linear-gradient(var(--tp-chrome-accent), var(--tp-chrome-accent)) 100% 0/3px 20px, linear-gradient(var(--tp-chrome-accent), var(--tp-chrome-accent)) 0 100%/20px 3px, linear-gradient(var(--tp-chrome-accent), var(--tp-chrome-accent)) 0 100%/3px 20px, linear-gradient(var(--tp-chrome-accent), var(--tp-chrome-accent)) 100% 100%/20px 3px, linear-gradient(var(--tp-chrome-accent), var(--tp-chrome-accent)) 100% 100%/3px 20px; background-repeat: no-repeat; }
+.art-scan { position: absolute; left: 50%; top: 50%; width: 116px; height: 2px; margin: -1px 0 0 -58px; background: var(--tp-chrome-accent); box-shadow: 0 0 14px 3px rgba(242,185,75,.55); animation: artScan 3.6s ease-in-out infinite; }
+@keyframes artScan { 0%, 100% { transform: translateY(-50px); } 50% { transform: translateY(50px); } }
+
+/* step 2: real voices, to tap */
+.art-voices { gap: 8px; padding: 0 12px; }
+.art-voice { flex: 1 1 0; min-width: 0; max-width: 130px; height: 96px; border-radius: 14px; background: var(--tp-chrome); color: var(--tp-on-chrome); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; -webkit-tap-highlight-color: transparent; transition: transform .12s, background .2s; }
+.art-voice:active { transform: scale(.97); }
+.art-voice:focus-visible { outline: 2px solid var(--tp-chrome-accent); outline-offset: 2px; }
+.art-voice b { font-family: var(--font-serif); font-size: 16px; font-weight: 600; line-height: 1; }
+.art-voice > span:last-child { font-size: 13px; line-height: 1; color: var(--tp-chrome-muted); }
+.art-bars { display: flex; align-items: center; gap: 3px; height: 26px; color: var(--tp-chrome-accent); }
+.art-bars i { width: 3px; height: calc(var(--h) * 1px); border-radius: 2px; background: currentColor; }
+.art-voice.is-on { background: var(--tp-chrome-indicator); }
+.art-voice.is-on .art-bars i { animation: artBar .5s ease-in-out calc(var(--h) * -31ms) infinite alternate; }
+@keyframes artBar { from { transform: scaleY(.35); } to { transform: scaleY(1.15); } }
+
+/* step 3: the words keep pace */
+.art-words { font-family: var(--font-serif); font-size: 19px; line-height: 1.5; padding: 0 24px; text-align: left; color: var(--tp-stage-dim); display: block; align-content: center; }
+.art-words p { max-width: 290px; margin: 0 auto; }
+.art-words span { animation: artSay 7.5s linear infinite; }
+.art-words span:nth-child(2) { animation-delay: 2.5s; } .art-words span:nth-child(3) { animation-delay: 5s; }
+@keyframes artSay { 0%, 32% { color: var(--tp-on-chrome); text-shadow: 0 0 14px rgba(255,255,255,.3); } 34%, 100% { color: var(--tp-stage-dim); text-shadow: none; } }
+
+/* ── Loading screen ── once a day (?splash replays it). assets/scene/scene.js draws it; the SVG is the flat version. */
+.splash { position: fixed; inset: 0; z-index: 5000; overflow: hidden; background: radial-gradient(100% 62% at 50% 44%, #13373E 0%, #0A1D22 100%); transition: opacity .6s ease; cursor: pointer; }
+.splash-canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.splash.is-3d .splash-canvas { opacity: 1; }
+.splash.is-3d { background: none; }
+.splash-mark { position: absolute; left: 50%; top: 44%; width: min(46vw, 210px, 34vh); aspect-ratio: 1; transform: translate(-50%, -50%); color: var(--tp-metal); }
+.splash-mark svg { width: 100%; height: 100%; overflow: visible; opacity: 0; }
+.splash.is-flat .splash-mark svg, .splash.is-still .splash-mark svg { opacity: 1; }
+.splash-words { position: absolute; left: 0; right: 0; top: calc(44% + min(27vw, 124px, 20vh)); text-align: center; padding: 0 24px; color: var(--tp-on-chrome); transition: opacity .3s ease; }
+.splash-words b { display: block; font-family: var(--font-serif); font-size: 32px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; }
+.splash-words span { display: inline-block; font-size: 18px; margin-top: 8px; color: #849F9D; transition: color .18s, text-shadow .18s; }
+.splash-words .is-said { color: var(--tp-on-chrome); text-shadow: 0 0 14px rgba(255,255,255,.3); }
+.splash.is-going { pointer-events: none; }
+.splash.is-going .splash-words { opacity: 0; }
+.splash.hide { opacity: 0; }
+.splash.is-flat .splash-mark path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: splashDraw 1.1s ease .1s forwards; }
+.splash.is-flat .splash-mark path:nth-child(n+3) { stroke-dasharray: none; stroke-dashoffset: 0; opacity: 0; transform-origin: 50px 50px; animation: splashWave .75s ease-out 1.2s 3; }
+.splash.is-flat .splash-mark path:nth-child(4) { animation-delay: 1.4s; }
+.splash.is-flat.is-whole .splash-mark path:nth-child(n+3) { animation: none; opacity: 1; }
+@keyframes splashDraw { to { stroke-dashoffset: 0; } }
+@keyframes splashWave { from { opacity: 0; transform: scale(.5); } 35% { opacity: 1; } to { opacity: 0; transform: scale(1.7); } }
+@media (prefers-reduced-motion: reduce) { .art-scan, .art-words span, .art-voice.is-on .art-bars i { animation: none; } .art-words span:nth-child(2) { color: var(--tp-on-chrome); } }
+
 /* ── Desktop and iPad: the nav becomes a left rail; phones are untouched ── */
 @media (min-width: 744px) and (min-height: 500px) {
   body { background: var(--md-sys-color-background); }
@@ -1031,6 +1113,17 @@ html.tp-words-open .listen-player .lnp-eyebrow { display: none; }
   .nav-tab--feature .material-symbols-rounded, .nav-tab--feature.active .material-symbols-rounded, .nav-tab--feature[aria-current="page"] .material-symbols-rounded { width: 24px; height: 24px; margin: 0; font-size: 24px; transform: none; background: none; box-shadow: none; color: inherit; }
   .nav-tab--feature:active .material-symbols-rounded, .nav-tab--feature.active:active .material-symbols-rounded { transform: none; }
   .content { margin-left: 96px; padding-bottom: 40px; }
+  .nav-tab--home { display: flex; }
+  .hero-in { flex-direction: row-reverse; justify-content: center; gap: clamp(24px, 6vw, 96px); text-align: left; max-width: 1120px; margin: 0 auto; padding: 120px 32px 72px; min-height: clamp(400px, 58vh, 560px); }
+  .hero-mark { width: clamp(190px, 24vw, 280px); margin-right: 3vw; }
+  .hero-text { margin: 0; padding: 0; flex: 0 1 460px; }
+  .hero-title { font-size: clamp(42px, 5.4vw, 60px); }
+  .hero-lead { font-size: 18px; }
+  .section-inner--home { padding-top: 36px; }
+  .walk { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .walk-body .btn { margin-top: auto; }
+  .walk-body h3 + p { margin-bottom: 16px; }
+  .walk-body .walk-note { margin: -8px 0 16px; }
   .section-inner { max-width: 1120px; padding-left: 32px; padding-right: 32px; }
   .toast { bottom: 32px; }
   .tp-sheet-overlay { align-items: center; }
@@ -1043,6 +1136,11 @@ html.tp-words-open .listen-player .lnp-eyebrow { display: none; }
   html.tp-words-open .lnp-main { padding: 12px 24px 10px; }
   html.tp-words-open .lnp-tools { top: 16px; right: 22px; }
   .lw-page { font-size: 23px; }
+}
+@media (min-width: 744px) and (max-width: 959px) and (min-height: 500px) {
+  .walk { grid-template-columns: minmax(0, 1fr); }
+  .walk-card { flex-direction: row; }
+  .walk-art { width: 300px; height: auto; min-height: 168px; }
 }
 @media (min-width: 1000px) and (min-height: 500px) {
   .listen-split { display: grid; grid-template-columns: minmax(340px, 2fr) 3fr; gap: 24px; align-items: start; }
@@ -1083,7 +1181,13 @@ html[data-mono="1"] {
   --md-sys-elevation-1: none; --md-sys-elevation-2: none; --md-sys-elevation-3: none;
 }
 html[data-mono="1"] img { filter: grayscale(1); }
-html[data-mono="1"] :is(.panel, .listen-card, .listen-player, .tp-sheet, .header-menu, .book-tile, .row, .voice, .listen-track-btn, .chip, .btn, .adder, .words-view, .seg) { border: 1px solid #000; }
+html[data-mono="1"] :is(.panel, .listen-card, .listen-player, .tp-sheet, .header-menu, .book-tile, .row, .voice, .listen-track-btn, .chip, .btn, .adder, .words-view, .seg, .walk-card) { border: 1px solid #000; }
+html[data-mono="1"] :is(.splash, .hero) { background: #000; filter: grayscale(1); }
+html[data-mono="1"] .splash.is-3d { background: none; }
+html[data-mono="1"] .art-voice { border: 1px solid #FFF; }
+html[data-mono="1"] .art-voice.is-on { background: #000; border-width: 3px; }
+html[data-mono="1"] .walk-n { border: 1px solid #000; }
+html[data-mono="1"] .walk-card.is-next .walk-n { background: #000; color: #FFF; }
 html[data-mono="1"] .top-app-bar { border-bottom: 1px solid #FFF; }
 html[data-mono="1"] .nav-tab.active, html[data-mono="1"] .nav-tab.active .material-symbols-rounded { color: #FFF; }
 html[data-mono="1"] .nav-tab.active:not(.nav-tab--feature) .material-symbols-rounded { color: #000; }
@@ -1095,18 +1199,69 @@ html[data-mono="1"] .ltb-fill { display: none; }
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><symbol id="tp-mark" viewBox="0 0 100 100"><g fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M50 86C40 77 26 74 10 76V46c16-2 30 1 40 10 10-9 24-12 40-10v30c-16-2-30 1-40 10z"/><path d="M50 56v30"/><path d="M37 38a18 18 0 0 1 26 0"/><path d="M25 25a35 35 0 0 1 50 0"/></g></symbol></svg>
 
+<!-- Loading screen: once a day on each device. ?splash on the address replays it. -->
+<div class="splash" id="splash" aria-hidden="true">
+  <canvas class="splash-canvas" id="splashCanvas"></canvas>
+  <div class="splash-mark" id="splashMark"><svg viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M50 86C40 77 26 74 10 76V46c16-2 30 1 40 10 10-9 24-12 40-10v30c-16-2-30 1-40 10z"/><path pathLength="1" d="M50 86V56"/><path d="M37 38a18 18 0 0 1 26 0"/><path d="M25 25a35 35 0 0 1 50 0"/></svg></div>
+  <div class="splash-words"><b>Transponder</b><span>Pages,</span> <span>read</span> <span>aloud</span></div>
+</div>
+<script>
+(function () {
+  var el = document.getElementById('splash'), d = new Date(), today = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(), seen = false;
+  try { seen = localStorage.getItem('tp-splash-date') === today && !/[?&]splash\b/.test(location.search); localStorage.setItem('tp-splash-date', today); } catch (e) {}
+  if (seen) { el.remove(); return; }
+  window.tpSplash = true;                                     // runSplash() below plays it
+  setTimeout(function () { if (window.tpSplashDone) tpSplashDone(); else if (el.isConnected) { window.tpSplash = false; el.remove(); } }, 14000);    // never trap anyone behind it
+})();
+</script>
+
 <header class="top-app-bar">
-  <button class="app-mark-btn" type="button" onclick="goToTab('listen')" aria-label="Transponder: go to Listen"><svg class="app-mark" aria-hidden="true"><use href="#tp-mark"/></svg></button>
+  <button class="app-mark-btn" type="button" onclick="goToTab('home')" aria-label="Transponder: go to Home"><svg class="app-mark" aria-hidden="true"><use href="#tp-mark"/></svg></button>
   <div class="app-title"><span class="app-title-a">Transponder</span><span class="app-title-b" id="appStatus">Pages, read aloud</span></div>
   <button class="icon-btn" id="menuBtn" type="button" onclick="toggleMenu(event)" aria-label="Menu" aria-haspopup="true" aria-expanded="false"><span class="material-symbols-rounded" aria-hidden="true">more_vert</span></button>
 </header>
 <div class="header-menu" id="headerMenu">
+  <button class="header-menu-item" type="button" onclick="goToTab('home')"><span class="material-symbols-rounded" aria-hidden="true">home</span><span class="header-menu-label">Home</span></button>
   <button class="header-menu-item" type="button" onclick="closeMenu();openConnect()"><span class="material-symbols-rounded" aria-hidden="true">cloud_sync</span><span class="header-menu-label" id="menuConnect">Connect your library</span></button>
   <button class="header-menu-item" type="button" id="menuMono" onclick="toggleMono()" aria-pressed="false"><span class="material-symbols-rounded" aria-hidden="true">contrast</span><span class="header-menu-label">Colorblind Mode</span></button>
   <button class="header-menu-item" type="button" id="menuInstall" onclick="closeMenu();openInstall()"><span class="material-symbols-rounded" aria-hidden="true">install_mobile</span><span class="header-menu-label">Download the App</span></button>
 </div>
 
 <main class="content">
+  <section class="section" id="section-home">
+    <div class="hero" id="hero">
+      <canvas class="hero-canvas" id="heroCanvas" aria-hidden="true"></canvas>
+      <div class="hero-in">
+        <div class="hero-mark" id="heroMark" aria-hidden="true"><svg><use href="#tp-mark"/></svg></div>
+        <div class="hero-text">
+          <h1 class="hero-title">Any page, read aloud</h1>
+          <p class="hero-lead">Photograph a book. Hear it in a voice you choose, and follow the words as they’re read.</p>
+          <button class="btn btn-metal" type="button" id="heroGo"></button>
+          <p class="hero-now" id="heroNow"></p>
+        </div>
+      </div>
+    </div>
+    <div class="section-inner section-inner--pad section-inner--home">
+      <div class="walk-head"><h2 class="display">Three steps, start to finish</h2></div>
+      <ol class="walk">
+        <li class="walk-card" id="walk1">
+          <div class="walk-art" aria-hidden="true"><div class="art-page"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="art-frame"></div><div class="art-scan"></div></div>
+          <div class="walk-body"><h3><span class="walk-n">1</span>Photograph the pages</h3><p>Take a photo of each page, or choose pictures you already have. Transponder finds the words.</p><p class="walk-note"></p><button class="btn" type="button"></button></div>
+        </li>
+        <li class="walk-card" id="walk2">
+          <div class="walk-art art-voices"><button class="art-voice" type="button" data-v="Leda" onclick="hearVoice('Leda')" aria-label="Hear Leda"><span class="art-bars" aria-hidden="true"><i style="--h:8"></i><i style="--h:18"></i><i style="--h:26"></i><i style="--h:14"></i><i style="--h:22"></i><i style="--h:10"></i></span><b>Leda</b><span>Youthful</span></button><button class="art-voice" type="button" data-v="Charon" onclick="hearVoice('Charon')" aria-label="Hear Charon"><span class="art-bars" aria-hidden="true"><i style="--h:14"></i><i style="--h:24"></i><i style="--h:12"></i><i style="--h:20"></i><i style="--h:26"></i><i style="--h:9"></i></span><b>Charon</b><span>Informative</span></button><button class="art-voice" type="button" data-v="Puck" onclick="hearVoice('Puck')" aria-label="Hear Puck"><span class="art-bars" aria-hidden="true"><i style="--h:20"></i><i style="--h:10"></i><i style="--h:26"></i><i style="--h:16"></i><i style="--h:8"></i><i style="--h:22"></i></span><b>Puck</b><span>Upbeat</span></button></div>
+          <div class="walk-body"><h3><span class="walk-n">2</span>Choose a voice</h3><p>Tap a voice to hear it. There are 30 in all. Pick one, then send the words to Google to be read.</p><p class="walk-note"></p><button class="btn" type="button"></button></div>
+        </li>
+        <li class="walk-card" id="walk3">
+          <div class="walk-art art-words" aria-hidden="true"><p><span>You turn the page.</span> <span>The page finds its voice.</span> <span>The words keep pace with you.</span></p></div>
+          <div class="walk-body"><h3><span class="walk-n">3</span>Listen and follow along</h3><p>Each sentence lights up as it’s read. Tap any sentence to hear it from there.</p><p class="walk-note"></p><button class="btn" type="button"></button></div>
+        </li>
+      </ol>
+      <div class="connect-slot"></div>
+      <div class="home-foot"><button class="btn btn-quiet" type="button" id="homeInstall" onclick="openInstall()"><span class="material-symbols-rounded" aria-hidden="true">install_mobile</span>Download the App</button></div>
+    </div>
+  </section>
+
   <section class="section" id="section-capture">
     <div class="section-inner section-inner--pad">
       <div class="page-head"><div class="eyebrow">Capture</div><h1 class="display">Add pages</h1><p class="lead">Photograph a page, or bring in pictures you already have.</p></div>
@@ -1190,6 +1345,7 @@ html[data-mono="1"] .ltb-fill { display: none; }
 </main>
 
 <nav class="bottom-nav" aria-label="Primary">
+  <button class="nav-tab nav-tab--home" type="button" data-tab="home" onclick="goToTab('home')"><span class="nav-indicator"></span><span class="material-symbols-rounded" aria-hidden="true">home</span><span class="nav-label">Home</span></button>
   <button class="nav-tab" type="button" data-tab="capture" onclick="goToTab('capture')"><span class="nav-indicator"></span><span class="material-symbols-rounded" aria-hidden="true">photo_camera</span><span class="nav-label">Capture</span></button>
   <button class="nav-tab nav-tab--feature" type="button" data-tab="listen" onclick="goToTab('listen')"><span class="nav-indicator"></span><span class="material-symbols-rounded" aria-hidden="true">headphones</span><span class="nav-label">Listen</span></button>
   <button class="nav-tab" type="button" data-tab="library" onclick="goToTab('library')"><span class="nav-indicator"></span><span class="material-symbols-rounded" aria-hidden="true">auto_stories</span><span class="nav-label">Library</span></button>
@@ -1202,7 +1358,7 @@ html[data-mono="1"] .ltb-fill { display: none; }
 
 <script>
 'use strict';
-/* Transponder. Three tabs (Capture, Listen, Library) over one private GitHub repo:
+/* Transponder. Home, then three tabs (Capture, Listen, Library), over one private GitHub repo:
      books.json, items/*.json, photos/*      written here
      results/*.json, audio/*, usage.json     written by worker/transponder.py, which runs in that repo's workflow
    Every localStorage key, database and cache starts with tp: all joe-ray-sites apps share one browser origin. */
@@ -1370,6 +1526,7 @@ function goToTab(name) {
   document.querySelectorAll('.section').forEach(s => s.classList.toggle('active', s.id === 'section-' + name));
   document.querySelectorAll('.nav-tab').forEach(t => { const on = t.dataset.tab === name; t.classList.toggle('active', on); if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); });
   lsSet('tp-tab', name); window.scrollTo(0, 0);
+  if (name === 'home' && !window.tpSplash) startHero();
 }
 function toggleMenu(e) { e.stopPropagation(); const on = $('headerMenu').classList.toggle('open'); $('menuBtn').setAttribute('aria-expanded', on); }
 function closeMenu() { $('headerMenu').classList.remove('open'); $('menuBtn').setAttribute('aria-expanded', 'false'); }
@@ -1906,16 +2063,88 @@ function openInstall() {
   openSheet({ title: 'Download the App', html: '<p class="facts">On an iPhone, open this page in Safari, then:</p><ol class="steps"><li>Tap <b>Share</b>.</li><li>Choose <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>, with Open as Web App on.</li></ol><p class="facts">The Home Screen app keeps its own sign-in, so you’ll connect your library once more there.</p>' });
 }
 
+/* ── Home ── the three steps know where you are: the next one gets the filled button ── */
+function renderHome() {
+  const all = items(), ready = all.find(i => ['ready', 'bad'].includes(status(i).k)), wait = all.find(i => ['part', 'busy'].includes(status(i).k)), picked = tray.filter(t => t.on).length;
+  const last = S.items[lsGet('tp-last', '')], hear = last && playable(last) ? last : all.find(playable), a = allowance();
+  const next = tray.length || ready ? 2 : hear || wait ? 3 : 1, add = ["goToTab('capture')", all.length || tray.length ? 'Add pages' : 'Add your first pages'];
+  const play_ = hear && ["goToTab('listen');play('" + hear.id + "')", where(hear) >= 5 ? 'Continue listening' : 'Start listening'];
+  const choose = picked ? ['openSetup(null)', 'Choose a voice'] : ready ? ["openItem('" + ready.id + "')", 'Choose a voice'] : tray.length ? ["goToTab('capture')", 'Pick your pages'] : null;
+  const top = next === 2 ? choose : play_ || add, set = (b, x, cls) => { b.hidden = !x; if (x) { b.setAttribute('onclick', x[0]); b.textContent = x[1]; } if (cls) b.className = 'btn ' + cls; };
+  set($('heroGo'), top);
+  $('heroNow').textContent = top === play_ ? hear.title + (where(hear) >= 5 ? ', from ' + fmt(where(hear)) : ', ' + fmt(res(hear).duration)) : next === 3 && wait ? wait.title + ': ' + status(wait).t : '';
+  const notes = [tray.length ? plural(tray.length, 'page') + ' waiting for a voice.' : '', a.limit === null ? '' : 'Google reads about ' + Math.floor(a.limit * 1.25) + ' pages a day for free. Longer jobs finish overnight.', wait ? wait.title + ': ' + status(wait).t : ''];
+  [add, choose, hear ? ["goToTab('listen')", 'Open Listen'] : wait ? ["openItem('" + wait.id + "')", 'See how it’s going'] : null].forEach((x, i) => {
+    const c = $('walk' + (i + 1)), on = next === i + 1; c.classList.toggle('is-next', on);
+    set(c.querySelector('.btn'), x, on ? 'btn-house' : 'btn-quiet'); c.querySelector('.walk-note').textContent = notes[i];
+  });
+}
+async function hearVoice(n) {                    // one of Google's own clips, as in the voice list: free
+  const b = document.querySelector('.art-voice[data-v="' + n + '"]'), off = () => b.classList.remove('is-on');
+  document.querySelectorAll('.art-voice.is-on').forEach(x => x.classList.remove('is-on'));
+  b.classList.add('is-on'); await playSample(n);
+  if (sampler.paused) off(); else sampler.addEventListener('pause', off, { once: true });       // ending pauses it too
+}
+
+/* ── The 3D mark: the loading screen, then Home ── */
+const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let sceneFile, hero;
+const loadScene = () => sceneFile || (sceneFile = import('./assets/scene/scene.js'));
+const markAt = el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, size: r.width }; };
+function makeHero(m) {
+  const box = $('heroMark'), pic = $('heroCanvas'), h = m.createHero(pic, { still: STILL, at: () => { const a = markAt(box), r = pic.getBoundingClientRect(); return { x: a.x - r.left, y: a.y - r.top, size: a.size }; } });
+  pic.addEventListener('webglcontextlost', () => $('hero').classList.remove('is-3d'));             // the flat mark comes back
+  box.addEventListener('click', () => h.poke());
+  if (matchMedia('(hover: hover)').matches) $('hero').addEventListener('pointermove', e => { const r = pic.getBoundingClientRect(); h.tilt((e.clientX - r.left) / r.width * 2 - 1, (e.clientY - r.top) / r.height * 2 - 1); });
+  return h;
+}
+let heroOn = false;
+async function startHero() {
+  if (heroOn) return; heroOn = true;
+  try { hero = hero || makeHero(await loadScene()); hero.start(); $('hero').classList.add('is-3d'); } catch (e) { console.warn('3D mark', e); }
+  $('hero').classList.remove('is-due');
+}
+function runSplash() {
+  const el = $('splash'), words = el.querySelectorAll('.splash-words span'); let begun = false, scene = null, over = false;
+  const finish = fade => {
+    if (over) return; over = true; window.tpSplash = false;
+    if ($('section-home').classList.contains('active')) startHero();
+    el.classList.add('is-going'); if (fade) el.classList.add('hide');
+    setTimeout(() => { if (scene) scene.dispose(); el.remove(); document.body.style.overflow = ''; }, fade ? 620 : 0);
+  };
+  window.tpSplashDone = () => finish(false);                  // the 14 s failsafe: stops the animation and frees scrolling too
+  const say = i => { if (words[i]) words[i].classList.add('is-said'); };
+  document.body.style.overflow = 'hidden';
+  if (STILL) { el.classList.add('is-still'); words.forEach((w, i) => say(i)); setTimeout(() => finish(true), 1200); return; }
+  const flat = () => {                                       // no WebGL, or a slow connection
+    if (begun) return; begun = true; el.classList.add('is-flat');
+    [1400, 1800, 2200].forEach((ms, i) => setTimeout(() => say(i), ms));
+    setTimeout(() => el.classList.add('is-whole'), 3500); setTimeout(() => finish(true), 4200);
+    el.addEventListener('click', () => finish(true));
+  };
+  setTimeout(flat, 4000);
+  loadScene().then(m => {
+    if (begun) return;
+    scene = m.createSplash($('splashCanvas'), {
+      from: () => markAt($('splashMark')),
+      to: () => { if (!$('section-home').classList.contains('active') || !hero) return null; window.scrollTo(0, 0); return markAt($('heroMark')); }
+    });
+    if ($('section-home').classList.contains('active')) { try { hero = makeHero(m); $('hero').classList.add('is-due'); } catch (e) { console.warn('3D mark', e); } }
+    begun = true; el.classList.add('is-3d'); el.addEventListener('click', () => scene.skip());
+    scene.play({ onWord: i => { if (i % 2 === 0) say(i / 2); }, onRelease: () => el.classList.add('is-going'), onEnd: () => finish(!hero || !$('section-home').classList.contains('active')) });
+  }).catch(e => { console.warn('3D loading screen', e); flat(); });
+}
+
 /* ── Drawing it all, and keeping up with the worker ───────────────────── */
 function render() {
   const on = connected(), any = Object.keys(S.items).length, heard = Object.values(S.items).some(playable);
   document.querySelectorAll('.connect-slot').forEach(el => {
     const tab = el.closest('.section').id.slice(8);
-    el.innerHTML = !on ? '<div class="panel"><h3>Connect your library</h3><p>' + (tab === 'capture' ? 'You can add pages now. Connect to have them read.' : 'Your books and recordings are kept in a private place only you can open.') + '</p><button class="btn btn-house" type="button" onclick="openConnect()">Connect</button></div>'
+    el.innerHTML = !on ? '<div class="panel"><h3>Connect your library</h3><p>' + (tab === 'home' ? 'Do this once on each device before your first recording. Your photos and recordings stay in a private place only you can open.' : tab === 'capture' ? 'You can add pages now. Connect to have them read.' : 'Your books and recordings are kept in a private place only you can open.') + '</p><button class="btn btn-house" type="button" onclick="openConnect()">Connect</button></div>'
       : tab === 'listen' && !heard ? '<div class="panel"><h3>' + (any ? 'No recordings yet' : 'Nothing to hear yet') + '</h3><p>' + (any ? 'You have pages waiting. Choose a voice and they’ll be read here.' : 'Photograph a page and Transponder will read it to you here.') + '</p><button class="btn btn-house" type="button" onclick="goToTab(\'capture\')">' + (any ? 'See waiting pages' : 'Add pages') + '</button></div>' : '';
   });
   $('libraryBody').hidden = !on; $('menuConnect').textContent = on ? 'Library connection' : 'Connect your library';
-  renderTray(); renderWorks(); renderListen(); if (on) renderLibrary();
+  renderTray(); renderWorks(); renderListen(); renderHome(); if (on) renderLibrary();
   if (isSheetOpen() && F && $('fVoices')) drawVoices();
 }
 let pollT;
@@ -1923,7 +2152,7 @@ function poll() { clearTimeout(pollT); if (!connected()) return; pollT = setTime
 
 async function init() {
   initSheet(); applyMono(); setRate(lsGet('tp-rate', 1));
-  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) $('menuInstall').hidden = true;
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) $('menuInstall').hidden = $('homeInstall').hidden = true;
   $('lwPage').addEventListener('click', e => { const s = e.target.closest('.lw-s'); if (s) { W.follow = true; play(P.id, Math.max(0, (W.times[+s.dataset.i] || 0) + 0.02)); } });
   ['wheel', 'touchmove'].forEach(ev => $('lwScroll').addEventListener(ev, unfollow, { passive: true }));
   let depth = 0; const files = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
@@ -1934,11 +2163,12 @@ async function init() {
   addEventListener('paste', e => { const f = [...((e.clipboardData || {}).files || [])]; if (f.length) takeFiles(f); });
   addEventListener('pagehide', () => { if (P.loaded && !P.warm) setProg(P.loaded, P.audio.currentTime, P.audio.duration); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { pull().catch(() => {}); poll(); } });
+  const tab = lsGet('tp-tab', null), tabs = ['home', 'capture', 'listen', 'library'];
+  renderHome(); goToTab(!window.tpSplash && tabs.includes(tab) ? tab : 'home');      // the first visit of the day opens on Home
+  if (window.tpSplash) runSplash();
   try { const [s, t] = await Promise.all([kv.get('state'), kv.get('tray')]); if (s && connected()) S = s; if (t) tray = t; } catch (e) { console.warn('storage', e); }
   render();
-  const heard = Object.values(S.items).some(playable), tab = lsGet('tp-tab', null);
-  goToTab(['capture', 'listen', 'library'].includes(tab) ? tab : heard ? 'listen' : 'capture');
-  if (connected()) pull().then(() => { const h = Object.values(S.items).some(playable); if (tab === null && h) goToTab('listen'); }).catch(e => toast(e.message)).finally(poll);
+  if (connected()) pull().catch(e => toast(e.message)).finally(poll);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 init();
