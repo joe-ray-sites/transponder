@@ -34,7 +34,7 @@ RUNS = ((8, 17), (14, 17))      # when the library's workflow wakes by itself (U
 PACIFIC = zoneinfo.ZoneInfo("America/Los_Angeles")      # Google's day ends at midnight there
 GAP = 0.45            # seconds of quiet between chunks (they always break between paragraphs or sentences)
 WORKERS = 3
-READER = 4            # raise it when the reader gets better: recordings still unfinished are then read again, from where the voice has got to
+READER = 5            # raise it when the reader gets better: recordings still unfinished are then read again, from where the voice has got to
 
 VOICES = {"Zephyr": "Bright", "Puck": "Upbeat", "Charon": "Informative", "Kore": "Firm", "Fenrir": "Excitable", "Leda": "Youthful",
           "Orus": "Firm", "Aoede": "Breezy", "Callirrhoe": "Easy-going", "Autonoe": "Bright", "Enceladus": "Breathy", "Iapetus": "Clear",

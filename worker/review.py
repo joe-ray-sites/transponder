@@ -126,6 +126,8 @@ def settle(eyes, line, unknown, before, after):
     others = [set(bare(w) for w in o.split()) for o in line["others"] + [line.get("witness") or ""]]
     for i, j, put in reversed(todo):
         was, now = words[i:j], put
+        if len(now) > len(was) + 2 or len(was) > len(now) + 2:    # a slip is a word or two. More, and it has read on into another line, or stopped short
+            continue
         edge = i == 0 or j == len(words)                          # words cut at the ends of a line belong to the joining of lines: leave those
         backed = bool(now) and all(any(bare(w) in o for o in others) for w in now)
         bad_was, bad_now = unknown(was), unknown(now, 1)
@@ -137,7 +139,7 @@ def settle(eyes, line, unknown, before, after):
             continue
         if edge and not (sure and not was) and (not was or len(was) != len(now) or (was[-1].endswith("-") != now[-1].endswith("-"))):
             continue
-        if edge and not was and [bare(w) for w in now] in ([bare(w) for w in before[-len(now):]], [bare(w) for w in after[:len(now)]]):
+        if edge and len(now) > len(was) and {bare(w) for w in now} & {bare(w) for w in (before[-4:] if i == 0 else []) + (after[:4] if j == len(words) else [])}:
             continue                                              # it read on into the next line
         if not (bad_was or backed and was):                       # its word against ours: ask it again, the other way
             a, b = max(0, i - 2), j + 2
@@ -188,6 +190,19 @@ def review(pages, eyes, dictionary, limit):
             if swap(p, ls[k]["text"], was, now):
                 fixes.append([was, now])
 
+    def plainly():                                                # no dictionary has ours, and the quick reader saw a real word much like it
+        for p in pages:
+            for l in p["lines"]:
+                ws, o = l["text"].split(), l.get("witness") or ""
+                for i, j, now in changes(l["text"], o)[0]:
+                    if j - i != 1 or len(now) != 1 or not (w := re.search(r"[^\W\d_]{4,}", now[0])):
+                        continue
+                    was, new = re.search(r"[^\W\d_]*", ws[i].lstrip("\"'(")).group(), w.group()
+                    if len(was) > 3 and abs(len(was) - len(new)) < 2 and count[was] == 1 and unknown([was]) and not unknown([new]) and alike(was.lower(), new.lower()) >= 0.7 and not quirk(was, new):
+                        if swap(p, l["text"], ws[i], ws[i].replace(was, new)):
+                            l["text"] = l["text"].replace(was, new)
+                            fixes.append([was, new])
+
     def passed_over():                                            # whole lines nobody read, mostly a last word on its own
         for p in pages:
             for m in p.get("missed", []):
@@ -223,10 +238,10 @@ def review(pages, eyes, dictionary, limit):
                     look(p, k)
 
     at = []
-    for step in (passed_over, strange, lambda: disputed(True), lambda: disputed(False)):
+    for step in (plainly, passed_over, strange, lambda: disputed(True), lambda: disputed(False)):
         step()
         at.append(len(seen))
-    say("looked at %d lines, %d for odd words and %d for disputes over real ones; put %d right, in %d s%s; spent" % (at[3], at[1], at[2] - at[1], len(fixes), limit - (end - time.time()), "" if left() else ", all there was"), eyes.spent)
+    say("looked at %d lines, %d for odd words and %d for disputes over real ones; put %d right, in %d s%s; spent" % (at[4], at[2], at[3] - at[2], len(fixes), limit - (end - time.time()), "" if left() else ", all there was"), eyes.spent)
     return fixes
 
 
