@@ -1,14 +1,14 @@
-"""The second pair of eyes. ocr.swift reads what the letters look like; this reads for sense, and goes back to the photo wherever something is odd.
+"""The second pair of eyes: goes back to the photo wherever ocr.swift's reading is doubtful.
 
 A small open model that can see (Qwen3-VL, Apache-2.0) runs on the same Mac through llama.cpp, so no page leaves the machine:
-  1. it reads each page and points at places that make no sense;
-  2. it is shown the picture of each such line, and of every line with a word no dictionary knows or where the four readings saw different words;
-  3. a correction is made only if the picture shows it and the words fit. It never rewrites: what the author wrote stays, oddities included.
+  1. it is shown a picture of each doubtful line: one with a word no dictionary knows, one where Apple's quick reader (which makes other mistakes than
+     the careful one) or one of the four careful readings saw other letters, and any print that nobody read;
+  2. a correction is made only if another reading agrees, or if asked again, with both versions, it still picks that one. It never rewrites: what the author wrote stays, oddities included.
 Without the model (not downloaded, won't start, out of time) the words simply stay as ocr.swift left them.
 """
 import base64, collections, concurrent.futures, difflib, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 
-# Measured on GitHub's Mac (5 cores, no real graphics chip), 2027-01-01: on the processor about 6 s a line and 18 s a page; on the graphics chip
+# Measured on GitHub's Mac (5 cores, no real graphics chip), 2027-01-01: on the processor about 3.5 s a line; on the graphics chip
 # 2-3 times slower. The 8B model is twice as slow again; the 2B one makes lines up.
 SPEED = "-ngl 0 --no-mmproj-offload -dev none -t 5"
 # The exact files, checked after download. https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF
@@ -74,23 +74,10 @@ class Eyes:
         t = self.ask("Copy out the middle line of this strip from a printed book exactly as printed, even if it starts or ends inside a word. Reply with the line only.", image)
         return re.sub(r"\s+", " ", t.replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'")).strip()
 
-    ODD = {"type": "object", "properties": {"slips": {"type": "array", "maxItems": 5, "items": {"type": "object", "properties": {"text": {"type": "string", "maxLength": 50}, "fix": {"type": "string", "maxLength": 50}},
-           "required": ["text", "fix"]}}}, "required": ["slips"]}
-
-    def odd(self, page):
-        """[(words, what they probably were)]: places in a page that look like a scanner's slip."""
-        t = self.ask("Below is a page scanned from a printed book. Here and there the scanner may have misread a letter or two, so that a wrong word stands in the text, or dropped a word, "
-                     "so that a sentence breaks off or makes no sense. List only those places: \"text\" is three or four words copied from the page with the mistake in them, \"fix\" the same words put right. "
-                     "Names, British or old spelling, abbreviations, punctuation and unusual style are not mistakes. Most pages have none or one; then the list is empty or has one entry.\n\n" + page,
-                     schema=self.ODD, most=110, kind="sense")
-        try:
-            return [(s["text"], s["fix"]) for s in json.loads(t)["slips"]]
-        except ValueError:                                        # cut off: keep the whole entries
-            return re.findall(r'"text"\s*:\s*"([^"]+)"\s*,\s*"fix"\s*:\s*"([^"]+)"', t)
-
-    def better(self, a, b):
-        """Does b make better sense than a? Asked both ways round, since small models favour one side."""
-        ask = lambda x, y: self.ask("Two readings of the same words from a printed book. One has a scanner's mistake in it.\nA: %s\nB: %s\nWhich is right? Reply with the letter only." % (x, y), most=3, kind="choose")[:1].upper()
+    def printed(self, image, a, b):
+        """Is it b that the picture shows, and not a? Asked both ways round, since small models favour one side. (Asked without the picture, which of
+        the two makes sense, this model only guesses.)"""
+        ask = lambda x, y: self.ask("Which of these is printed in the middle line of this strip from a book?\nA: %s\nB: %s\nReply with the letter only." % (x, y), image, most=3, kind="choose")[:1].upper()
         return ask(a, b) == "B" and ask(b, a) == "A"
 
 
@@ -116,6 +103,15 @@ def changes(line, seen):
     return [(i, j, b[k:l]) for t, i, j, k, l in ops if t != "equal"], a
 
 
+def quirk(ours, theirs):
+    """Is the difference only the quick reader's way of misreading clean print? It takes a for 2, s for 8, ? for P, a comma for g, m for rn."""
+    def key(w):
+        w = re.sub(r"[^\w\]!|(]", "", w.lower()).translate(str.maketrans({"2": "a", "8": "s", "5": "s", "0": "o", "(": "o", "1": "i", "l": "i", "j": "i", "!": "i", "]": "i", "|": "i"}))
+        return re.sub(r"rn|ni|iii|in", "m", w).replace("fm", "fin").replace("m", "n")
+    a, b = key(ours), key(theirs)
+    return a == b or (not ours[-1:].isalnum() and len(b) == len(a) + 1 and b[:-1] == a and b[-1] in "gp9i")
+
+
 def alike(x, y):
     return difflib.SequenceMatcher(None, x, y, autojunk=False).ratio()
 
@@ -127,7 +123,7 @@ def settle(eyes, line, unknown, before, after):
         return text, fixed, set()
     todo, words = changes(text, seen)
     sure = len(todo) == 1 and len(words) > 5                      # the two agree on all the rest of the line
-    others = [set(bare(w) for w in o.split()) for o in line["others"]]
+    others = [set(bare(w) for w in o.split()) for o in line["others"] + [line.get("witness") or ""]]
     for i, j, put in reversed(todo):
         was, now = words[i:j], put
         edge = i == 0 or j == len(words)                          # words cut at the ends of a line belong to the joining of lines: leave those
@@ -143,10 +139,9 @@ def settle(eyes, line, unknown, before, after):
             continue
         if edge and not was and [bare(w) for w in now] in ([bare(w) for w in before[-len(now):]], [bare(w) for w in after[:len(now)]]):
             continue                                              # it read on into the next line
-        if not bad_was or not was:                     # both are real words: which makes sense?
-            left, right = before + words[:i], words[j:] + after
-            whole = lambda mid: " ".join(left[-9:] + mid + right[:9])
-            if not eyes.better(whole(was), whole(now)):
+        if not (bad_was or backed and was):                       # its word against ours: ask it again, the other way
+            a, b = max(0, i - 2), j + 2
+            if not eyes.printed(line["image"], " ".join(words[a:b]), " ".join(words[a:i] + now + words[j:b])):
                 continue
         if was and now:                                           # keep the marks the line had, unless it had none
             tail = re.search(r"[^\w]*$", was[-1]).group()
@@ -211,43 +206,27 @@ def review(pages, eyes, dictionary, limit):
                     had |= new
                     look(p, k)
 
-    def senseless():                                              # real words in the wrong place: "mere omen" for "mere women"
-        late = 0
-        for p in pages:
-            if sum(len(t.split()) for t in p["paras"]) < 30:
-                continue
-            if not left():
-                late += 1
-                continue
-            flat = [(bare(w), k) for k, l in enumerate(p["lines"]) for w in l["text"].split()]
-            try:
-                places = eyes.odd("\n\n".join(p["paras"]))
-            except Exception as e:
-                say("sense", type(e).__name__, e)
-                continue
-            for text, fix in places:
-                want = [bare(w) for w in text.split()]
-                if not want or letters(text) == letters(fix):
-                    continue
-                n, at = max(((sum(a == b for a, (b, _) in zip(want, flat[i:])), -i) for i in range(len(flat))), default=(0, 0))
-                if n >= max(min(2, len(want)), len(want) * 0.7):
-                    for k in sorted({k for _, k in flat[-at:-at + len(want)]}):
-                        look(p, k)
-        return late
-
-    def disputed():                                               # another reading saw other letters, and they are words too
+    def disputed(sure):                                           # another reading saw other letters. `sure`: ones that make a word, as ours may not
         for p in pages:
             for k, l in enumerate(p["lines"]):
-                if any(letters(o) != letters(l["text"]) and o.isascii() and any(now and not unknown(now) for _, _, now in changes(l["text"], o)[0]) for o in l["others"]):
+                ws, hit = l["text"].split(), False
+                for o in l["others"] + [l.get("witness") or ""]:
+                    if letters(o) == letters(l["text"]) or len(letters(o)) < len(letters(l["text"])) * 0.7:
+                        continue
+                    for i, j, now in changes(l["text"], o)[0]:
+                        was = " ".join(ws[i:j])
+                        if not now or j - i > 2 or letters(was) == letters("".join(now)) or quirk(was, " ".join(now)):
+                            continue
+                        word = all(re.sub(r"^\W+|\W+$", "", w).isalpha() and len(bare(w)) > 1 for w in now) and not unknown(now, 1)
+                        hit = hit or (word if sure else len(letters("".join(now))) > 2)
+                if hit:
                     look(p, k)
 
-    passed_over()
-    strange()
-    first = len(seen)
-    late = senseless()
-    second = len(seen)
-    disputed()
-    say("looked at %d + %d + %d lines, put %d right, in %d s; %d pages not read for sense; spent" % (first, second - first, len(seen) - second, len(fixes), limit - (end - time.time()), late), eyes.spent)
+    at = []
+    for step in (passed_over, strange, lambda: disputed(True), lambda: disputed(False)):
+        step()
+        at.append(len(seen))
+    say("looked at %d lines, %d for odd words and %d for disputes over real ones; put %d right, in %d s%s; spent" % (at[3], at[1], at[2] - at[1], len(fixes), limit - (end - time.time()), "" if left() else ", all there was"), eyes.spent)
     return fixes
 
 
@@ -259,8 +238,6 @@ def restore(page, m, eyes, unknown):
         return False
     if max(alike(bare(found), bare(m["after"])), alike(bare(found), bare(m["before"]))) > 0.6 or [bare(w) for w in words] in ([bare(w) for w in a[-len(words):]], [bare(w) for w in b[:len(words)]]):
         return False                                              # it copied a neighbour
-    if not eyes.better(" ".join(a[-9:] + b[:9]), " ".join(a[-9:] + words + b[:9])):
-        return False
     for n, para in enumerate(page["paras"]):
         have = para.split()
         at = spot(have, m["after"])

@@ -16,7 +16,7 @@ struct Line {
   var text: String; var left: Double; var right: Double; var yl: Double; var yr: Double; var h: Double; var words: [Word]; var turn = 0
   var y: Double { (yl + yr) / 2 }; var mid: Double { (left + right) / 2 }; var width: Double { right - left }
 }
-struct Seen: Encodable { var text: String; var others: [String]; var image: String? }
+struct Seen: Encodable { var text: String; var others: [String]; var witness: String? = nil; var image: String? }   // witness: what Apple's other, quicker reader made of it
 struct Missed: Encodable { var after: String; var before: String; var image: String }        // print where nothing was read, between these two lines
 struct Page: Encodable { var file: String; var folio: String?; var open: Bool; var paras: [String]; var check: [String]; var lines: [Seen]; var missed: [Missed] = []; var error: String? }
 
@@ -163,17 +163,19 @@ func turned(_ im: CGImage, _ quarters: Int) -> CGImage {             // clockwis
   return c.makeImage()!
 }
 
-func scan(_ im: CGImage, corrected: Bool = true) async throws -> [Line] {
+func scan(_ im: CGImage, corrected: Bool = true, quick: Bool = false) async throws -> [Line] {
   var r = RecognizeTextRequest()
-  r.recognitionLevel = .accurate
+  r.recognitionLevel = quick ? .fast : .accurate
+  if quick { r.minimumTextHeightFraction = 0 }                       // or it passes over anything under 1/32 of the page
   r.usesLanguageCorrection = corrected
   return try await r.perform(on: im).compactMap { o in
-    guard let c = o.topCandidates(1).first, c.confidence > 0.25 else { return nil }
+    guard let c = o.topCandidates(1).first, quick || c.confidence > 0.25 else { return nil }
     let words: [Word] = c.string.split(separator: " ").compactMap { w in
       guard let b = c.boundingBox(for: w.startIndex..<w.endIndex) else { return nil }
       return Word(text: String(w), left: (b.topLeft.x + b.bottomLeft.x) / 2, right: (b.topRight.x + b.bottomRight.x) / 2)
     }
-    return Line(text: words.map { $0.text }.joined(separator: " "), left: (o.topLeft.x + o.bottomLeft.x) / 2, right: (o.topRight.x + o.bottomRight.x) / 2,
+    return Line(text: quick ? c.string : words.map { $0.text }.joined(separator: " "),      // the quick reader gives no places for words
+                left: (o.topLeft.x + o.bottomLeft.x) / 2, right: (o.topRight.x + o.bottomRight.x) / 2,
                 yl: (o.topLeft.y + o.bottomLeft.y) / 2, yr: (o.topRight.y + o.bottomRight.y) / 2, h: abs(o.topLeft.y - o.bottomLeft.y), words: words,
                 turn: quarter(Double(o.topRight.x - o.topLeft.x) * Double(im.width), Double(o.topRight.y - o.topLeft.y) * Double(im.height)))
   }
@@ -552,6 +554,7 @@ func read(_ path: String) async -> [Page] {
       let measured = { (r: [Line]) in let p = pitch(r); return r.map { rules(big, $0, p) } }
       // One after another: several requests at once crash inside Apple's TextRecognition (macOS 26.6). Run this program once per photo instead.
       let a = try await scan(flat), b = try await scan(flat, corrected: false), d = try await scan(small), e = try await scan(lit)
+      let quick = try await scan(small, corrected: false, quick: true)                 // other mistakes than the careful reader's: where they differ, something is wrong
       let readings = [(measured(a), 1.15), (measured(b), 0.9), (d, 1.05), (e, 1.0)]
       let lines = try await combine(readings) { hi, lo in
         let y0 = max(0, Int((1 - hi) * Double(big.h))), y1 = min(big.h, Int((1 - lo) * Double(big.h)))
@@ -567,7 +570,8 @@ func read(_ path: String) async -> [Page] {
         let high = Double(strips.height), y0 = max(0, Int((1 - l.0.y - tall * 0.8) * high)), y1 = min(strips.height, Int((1 - l.0.y + tall * 0.8) * high)), file = "\(d)/\(stem)-\(k).jpg"
         guard y1 - y0 > 10, let c = strips.cropping(to: CGRect(x: 0, y: y0, width: strips.width, height: y1 - y0)) else { return Seen(text: tidy(l.0.text), others: l.1, image: nil) }
         try jpeg(c).write(to: URL(fileURLWithPath: file))
-        return Seen(text: tidy(l.0.text), others: l.1, image: file)
+        let same = quick.filter { abs($0.y - l.0.y) < tall * 0.4 }.sorted { $0.left < $1.left }.map { $0.text }.joined(separator: " ")
+        return Seen(text: tidy(l.0.text), others: l.1, witness: same.isEmpty ? nil : tidy(same), image: file)
       }))
       if let d = WORK {
         for (k, (a, b)) in zip(lines, lines.dropFirst()).enumerated() where (1.6...2.6).contains((a.0.y - b.0.y) / tall) {     // room for one more line
