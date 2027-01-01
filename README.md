@@ -1,4 +1,4 @@
-# Transponder
+# Dogear
 
 Take a photo of a page and have it read aloud.
 

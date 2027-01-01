@@ -1,6 +1,6 @@
 {
-  "name": "Transponder",
-  "short_name": "Transponder",
+  "name": "Dogear",
+  "short_name": "Dogear",
   "description": "Photograph a page and have it read aloud to you.",
   "start_url": "./",
   "scope": "./",
