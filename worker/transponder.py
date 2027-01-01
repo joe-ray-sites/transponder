@@ -2,6 +2,7 @@
 """Transponder's engine: page photos -> words (Apple Vision) -> a voice (Google Gemini) -> a timed recording.
 
     transponder.py plan  DATA            which stages have work (writes read=/speak= to $GITHUB_OUTPUT)
+    transponder.py wait  DATA            gives the owner's own Mac (home.py) the first chance to read; writes read=false once it has
     transponder.py read  DATA --ocr BIN  photos -> words           (macOS only: BIN is ocr.swift, compiled)
     transponder.py speak DATA            words -> recordings, a group at a time, within Google's daily limit
     add --push to commit and push DATA after each item
@@ -28,12 +29,16 @@ CHUNK = 3000          # characters per request: about 200 s of speech, well unde
                       # 10 requests a day, so this decides how many pages fit in one: ten book pages (21,000 characters) take 8
 SCRAP = 450
 MAC_MINUTES = 150     # GitHub's free plan has about 200 Mac minutes a month. The careful check stops here, so that plain reading never runs out
+HOME = bool(os.environ.get("TP_HOME"))      # running on the owner's Mac: no minutes to count, and a real graphics chip
+HOME_MINUTES = 10     # how long GitHub waits for that Mac to start on new photos before its own does them
+STALE = {"home": 15, "github": 25}          # minutes after which whoever said "I'm reading this" must have stopped
 PER_MINUTE, PER_DAY = 3, 10     # Google's free plan, until Google says otherwise
 GROUP = 3             # passages recorded together; the first group is published at once, so there is something to play within minutes
 RUNS = ((8, 17), (14, 17))      # when the library's workflow wakes by itself (UTC). Keep in step with its "schedule"
 PACIFIC = zoneinfo.ZoneInfo("America/Los_Angeles")      # Google's day ends at midnight there
 GAP = 0.45            # seconds of quiet between chunks (they always break between paragraphs or sentences)
 WORKERS = 3
+WAIT = 15             # seconds between looks while waiting for the owner's Mac
 READER = 5            # raise it when the reader gets better: recordings still unfinished are then read again, from where the voice has got to
 
 VOICES = {"Zephyr": "Bright", "Puck": "Upbeat", "Charon": "Informative", "Kore": "Firm", "Fenrir": "Excitable", "Leda": "Youthful",
@@ -254,6 +259,57 @@ def cancelled(data, it, on):
     return found.returncode == 0 and not found.stdout.strip()
 
 
+def refresh(data):
+    """Bring the checkout up to what GitHub has now. Nothing unsaved may be waiting in it."""
+    git(data, "fetch", "-q", "origin", "main")
+    git(data, "reset", "-q", "--hard", "FETCH_HEAD")
+
+
+def claims(data):
+    """{capture: (who, minutes ago, version)}: who is reading what. Each is a ref of its own, which GitHub lets only one side create."""
+    out = {}
+    for line in git(data, "ls-remote", "origin", "refs/tp/*").stdout.splitlines():
+        sha, ref = line.split("\t")
+        if git(data, "fetch", "-q", "--depth=1", "origin", ref, check=False).returncode:
+            continue                                             # let go of in the meantime
+        who, at = git(data, "show", "-s", "--format=%s %ct", sha).stdout.split()
+        out[ref[len("refs/tp/"):]] = (who, (time.time() - int(at)) / 60, sha)
+    return out
+
+
+def claim(data, it, who):
+    """Say "I'm reading this". False if the other side already is."""
+    held = claims(data).get(it["id"])
+    if held and held[0] != who and held[1] < STALE.get(held[0], 0):
+        return False
+    empty = git(data, "hash-object", "-t", "tree", "-w", "/dev/null").stdout.strip()      # no files: GitHub refuses the workflow's token any that hold workflows
+    mark = git(data, "commit-tree", empty, "-m", who).stdout.strip()
+    ref = "refs/tp/" + it["id"]
+    return git(data, "push", "-q", "--force-with-lease=%s:%s" % (ref, held[2] if held else ""), "origin", mark + ":" + ref, check=False).returncode == 0
+
+
+def release(data, it):
+    git(data, "push", "-q", "origin", ":refs/tp/" + it["id"], check=False)
+
+
+def wait(data):
+    """True if GitHub's Mac has to read: the owner's hasn't started within HOME_MINUTES, or started and stopped."""
+    began = time.time()
+    while True:
+        try:
+            refresh(data)
+            todo = [it["id"] for it in items(data) if wants_reading(it, result(data, it))]
+            if not todo:
+                return False
+            busy = any(who == "home" and age < STALE["home"] for who, age, _ in claims(data).values())      # perhaps with another capture first
+        except subprocess.CalledProcessError as e:               # GitHub didn't answer: look again
+            print("  wait:", e.cmd[3], e.returncode, file=sys.stderr)
+            busy = False
+        if time.time() - began > (40 if busy else HOME_MINUTES) * 60:
+            return True
+        time.sleep(WAIT)
+
+
 def drop(data, it, on):
     """Leave nothing of a removed capture behind. The app deleted what it could see; this run may have added to that since."""
     mine = re.compile(r"results/%s\.json|audio/%s-\d+(-p\d+)?\.m4a" % (it["id"], it["id"])).fullmatch
@@ -302,24 +358,41 @@ def look(ocr, path, work):
     return [{"file": os.path.basename(path), "paras": [], "check": [], "lines": [], "open": False, "error": last}]
 
 
-def read(data, ocr, on):
-    todo = [it for it in items(data) if wants_reading(it, result(data, it))]
-    eyes = review.Setup() if todo and mac_used(data) < MAC_MINUTES else None                      # fetched while the photos are being read
+def read(data, ocr, on, only=None):
+    todo = [it for it in items(data) if wants_reading(it, result(data, it)) and (only is None or it["id"] in only)]
+    who = "home" if HOME else "github"
+    eyes = review.Setup() if todo and (HOME or mac_used(data) < MAC_MINUTES) else None            # made ready while the photos are being read
     began = time.time() - 60                                     # the machine was getting ready before this
     try:
         for it in todo:
-            if cancelled(data, it, on):
-                drop(data, it, on)
-                continue
-            out = read_item(data, it, result(data, it), ocr, eyes)
-            mac_spend(data, (time.time() - began) / 60)
-            began = time.time()
-            save(os.path.join(data, "results", it["id"] + ".json"), out)
-            print("read", it["id"], out["stage"], sum(len(t.split()) for t in out.get("paras", [])), "words,", len(out.get("fixes") or []), "put right")
+            if on and not claim(data, it, who):
+                print("the other Mac has it:", it["id"])
+                if HOME:
+                    continue
+                while wants_reading(it, result(data, it)) and not claim(data, it, who):           # the voice comes after this job, so see it through
+                    time.sleep(WAIT)
+                    refresh(data)
             try:
-                push(data, "Words: " + it["id"], on, it)
-            except Cancelled:
-                drop(data, it, on)
+                if on:
+                    refresh(data)
+                    if not wants_reading(it, result(data, it)):  # the other side finished it just before
+                        continue
+                if cancelled(data, it, on):
+                    drop(data, it, on)
+                    continue
+                out = read_item(data, it, result(data, it), ocr, eyes)
+                if not HOME:
+                    mac_spend(data, (time.time() - began) / 60)
+                    began = time.time()
+                save(os.path.join(data, "results", it["id"] + ".json"), out)
+                print("read", it["id"], out["stage"], sum(len(t.split()) for t in out.get("paras", [])), "words,", len(out.get("fixes") or []), "put right")
+                try:
+                    push(data, "Words: " + it["id"], on, it)
+                except Cancelled:
+                    drop(data, it, on)
+            finally:
+                if on:
+                    release(data, it)
     finally:
         if eyes:
             eyes.close()
@@ -338,7 +411,7 @@ def read_item(data, it, res, ocr, eyes):
                 print("  vision:", p["file"], p["error"], file=sys.stderr)
         unknown = lambda words: subprocess.run([ocr, "--unknown"] + words, capture_output=True, text=True, timeout=60).stdout.split()
         ahead = still_to_record(it, res, pages)
-        fixes = eyes.review(ahead, unknown, min(60 + 25 * len(ahead), 480, (MAC_MINUTES - mac_used(data)) * 60)) if eyes else None
+        fixes = eyes.review(ahead, unknown, 360 if HOME else min(60 + 25 * len(ahead), 480, (MAC_MINUTES - mac_used(data)) * 60)) if eyes else None
         paras = join_pages(pages, unknown)
     out["pages"] = [{"file": p["file"], "folio": p.get("folio"), "words": sum(len(t.split()) for t in p["paras"])} for p in pages]
     out["check"] = sorted({w for p in pages for w in p["check"]})
@@ -751,20 +824,26 @@ def speak(data, on, folder=None):
             os.remove(p)
 
 
+def tell(**facts):
+    line = "".join("%s=%s\n" % (k, str(v).lower()) for k, v in facts.items())
+    sys.stdout.write(line)
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(line)
+
+
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("stage", choices=("plan", "read", "speak")); a.add_argument("data")
+    a.add_argument("stage", choices=("plan", "wait", "read", "speak")); a.add_argument("data")
     a.add_argument("--ocr"); a.add_argument("--push", action="store_true"); a.add_argument("--parts")
     a = a.parse_args()
     if a.stage == "plan":
         all_ = [(i, result(a.data, i)) for i in items(a.data)]
         r = any(wants_reading(i, x) for i, x in all_)
         s = any(wants_voice(i, x) for i, x in all_)
-        line = "read=%s\nspeak=%s\n" % (str(r).lower(), str(s).lower())
-        sys.stdout.write(line)
-        if os.environ.get("GITHUB_OUTPUT"):
-            with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-                f.write(line)
+        tell(read=r, speak=s)
+    elif a.stage == "wait":
+        tell(read=wait(a.data))
     elif a.stage == "read":
         read(a.data, a.ocr or "./ocr", a.push)
     else:

@@ -10,7 +10,7 @@ import base64, collections, concurrent.futures, difflib, hashlib, json, os, re, 
 
 # Measured on GitHub's Mac (5 cores, no real graphics chip), 2027-01-01: on the processor about 3.5 s a line; on the graphics chip
 # 2-3 times slower. The 8B model is twice as slow again; the 2B one makes lines up.
-SPEED = "-ngl 0 --no-mmproj-offload -dev none -t 5"
+SPEED = "-ngl 99" if os.environ.get("TP_HOME") else "-ngl 0 --no-mmproj-offload -dev none -t 5"      # a real Mac's graphics chip is the fast one
 # The exact files, checked after download. https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF
 HUB = "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/1cd86afb9a95c410a6038ab3b40d8b578c892266/"
 FILES = (("Qwen3VL-4B-Instruct-Q4_K_M.gguf", "66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a"),
@@ -123,11 +123,15 @@ def settle(eyes, line, unknown, before, after):
         return text, fixed, set()
     todo, words = changes(text, seen)
     sure = len(todo) == 1 and len(words) > 5                      # the two agree on all the rest of the line
-    others = [set(bare(w) for w in o.split()) for o in line["others"] + [line.get("witness") or ""]]
+    ours = collections.Counter(bare(w) for w in text.split())
+    others = [collections.Counter(bare(w) for w in o.split()) - ours for o in line["others"] + [line.get("witness") or ""]]      # what they saw and we didn't
     for i, j, put in reversed(todo):
         was, now = words[i:j], put
         if len(now) > len(was) + 2 or len(was) > len(now) + 2:    # a slip is a word or two. More, and it has read on into another line, or stopped short
             continue
+        a, b = bare("".join(was)), bare("".join(now))
+        if now and len(b) < len(a) - 2 and (a.startswith(b) or a.endswith(b)):
+            continue                                              # only a piece of what is there: "the" for "remembrance—the"
         edge = i == 0 or j == len(words)                          # words cut at the ends of a line belong to the joining of lines: leave those
         backed = bool(now) and all(any(bare(w) in o for o in others) for w in now)
         bad_was, bad_now = unknown(was), unknown(now, 1)
@@ -295,6 +299,8 @@ class Setup:
     def prepare(self):
         try:
             os.makedirs(self.folder, exist_ok=True)
+            if os.environ.get("TP_HOME") and not shutil.which("llama-server"):
+                raise RuntimeError("llama.cpp is not installed")  # nothing gets installed on the owner's Mac unasked
             def program():
                 if not shutil.which("llama-server"):
                     subprocess.run(["brew", "install", "-q", "llama.cpp"], check=True, stdout=subprocess.DEVNULL, timeout=300, env=dict(os.environ, HOMEBREW_NO_AUTO_UPDATE="1"))

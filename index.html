@@ -1490,11 +1490,11 @@ function status(it) {
     const now = !r.next || Date.parse(r.next) < Date.now(), n = pagesReady(it), rest = now ? 'The rest is being recorded.' : 'The rest comes after ' + clock(r.next) + '.';
     return { k: now ? 'busy' : 'part', t: n ? n + ' ready to play. ' + rest : playable(it) ? 'The old recording still plays. The new one ' + (now ? 'is being made.' : 'carries on after ' + clock(r.next) + '.') : now ? 'Making the recording. A few minutes.' : 'Waiting for Google’s daily allowance. Recording starts after ' + clock(r.next) + '.' };
   }
-  if (it.req && !(r.req === it.req && (r.stage === 'done' || r.stage === 'error'))) return { k: 'busy', t: has ? 'Making the recording. A few minutes.' : 'Reading and checking the pages. Five to ten minutes.' };
+  if (it.req && !(r.req === it.req && (r.stage === 'done' || r.stage === 'error'))) return { k: 'busy', t: has ? 'Making the recording. A few minutes.' : 'Reading and checking the pages. A few minutes, or up to 20 if your Mac is off.' };
   if (r.stage === 'error') return { k: 'bad', t: r.error || 'Something went wrong.' };
   if (it.req) return { k: 'done', t: '' };
   if (has) return { k: 'ready', t: 'Words are ready. Choose a voice.' };
-  return { k: 'busy', t: 'Reading and checking the pages. Five to ten minutes.' };
+  return { k: 'busy', t: 'Reading and checking the pages. A few minutes, or up to 20 if your Mac is off.' };
 }
 const clock = iso => { const d = new Date(iso), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() || d - Date.now() < 12 * 36e5 ? t : t + ' ' + d.toLocaleDateString([], { weekday: 'long' }); };
 function pagesReady(it) {                        // "First 6 of 10 pages": how far a part recording goes; '' for a whole one
