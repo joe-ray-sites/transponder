@@ -34,7 +34,7 @@ RUNS = ((8, 17), (14, 17))      # when the library's workflow wakes by itself (U
 PACIFIC = zoneinfo.ZoneInfo("America/Los_Angeles")      # Google's day ends at midnight there
 GAP = 0.45            # seconds of quiet between chunks (they always break between paragraphs or sentences)
 WORKERS = 3
-READER = 2            # raise it when the reader gets better: recordings still unfinished are then read again, from where the voice has got to
+READER = 3            # raise it when the reader gets better: recordings still unfinished are then read again, from where the voice has got to
 
 VOICES = {"Zephyr": "Bright", "Puck": "Upbeat", "Charon": "Informative", "Kore": "Firm", "Fenrir": "Excitable", "Leda": "Youthful",
           "Orus": "Firm", "Aoede": "Breezy", "Callirrhoe": "Easy-going", "Autonoe": "Bright", "Enceladus": "Breathy", "Iapetus": "Clear",
@@ -315,7 +315,7 @@ def read(data, ocr, on):
             mac_spend(data, (time.time() - began) / 60)
             began = time.time()
             save(os.path.join(data, "results", it["id"] + ".json"), out)
-            print("read", it["id"], out["stage"], sum(len(t.split()) for t in out.get("paras", [])), "words,", len(out.get("fixes", [])), "put right")
+            print("read", it["id"], out["stage"], sum(len(t.split()) for t in out.get("paras", [])), "words,", len(out.get("fixes") or []), "put right")
             try:
                 push(data, "Words: " + it["id"], on, it)
             except Cancelled:
@@ -338,11 +338,11 @@ def read_item(data, it, res, ocr, eyes):
                 print("  vision:", p["file"], p["error"], file=sys.stderr)
         unknown = lambda words: subprocess.run([ocr, "--unknown"] + words, capture_output=True, text=True, timeout=60).stdout.split()
         ahead = still_to_record(it, res, pages)
-        fixes = eyes.review(ahead, unknown, min(60 + 20 * len(ahead), 420, (MAC_MINUTES - mac_used(data)) * 60)) if eyes else []
+        fixes = eyes.review(ahead, unknown, min(60 + 25 * len(ahead), 480, (MAC_MINUTES - mac_used(data)) * 60)) if eyes else None
         paras = join_pages(pages, unknown)
     out["pages"] = [{"file": p["file"], "folio": p.get("folio"), "words": sum(len(t.split()) for t in p["paras"])} for p in pages]
     out["check"] = sorted({w for p in pages for w in p["check"]})
-    if fixes:
+    if fixes is not None:                                        # there only when a second look was taken
         out["fixes"] = fixes
     if res.get("stage") == "part" and res.get("script") and res.get("req") == it.get("req"):
         return carry_on(it, res, out, paras)
@@ -363,7 +363,7 @@ def carry_on(it, res, out, paras):
     cuts = [len(s) for _, s, _ in passages_of(it, res)[:res.get("made", 0)]]
     if sum(cuts) != sum(map(len, res["script"])):
         return dict(res, reader=READER)
-    new = dict(res, pages=out["pages"], check=out["check"], fixes=out.get("fixes", []), reader=READER, at=out["at"], paras=said + at, cuts=cuts, mixed=True)
+    new = dict(res, pages=out["pages"], check=out["check"], **({"fixes": out["fixes"]} if "fixes" in out else {}), reader=READER, at=out["at"], paras=said + at, cuts=cuts, mixed=True)
     parts = passages_of(it, new)
     done = sum(len(p.split()) for p in said)
     return dict(new, takeKey=take_key(it, parts), of=len(parts), share=round(done / max(1, done + sum(len(p.split()) for p in at)), 3))

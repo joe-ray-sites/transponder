@@ -55,6 +55,9 @@ func tidy(_ input: String) -> String {
   s = sub(s, "(?<![-\\w'])([\\w']+)-(?=(?:\(joiners))\\b(?![-']))", "$1—")
   s = sub(s, #"\.\s?\.\s?[.*]+"#, "…")
   s = sub(s, #"—[\s—]*—"#, "—")
+  s = sub(s, #"—\s+"#, "—")
+  s = sub(s, #"(?<=^|[\s(])(e\.g|eg\.|i\.e|ie\.)(?=\s)"#, "$1.")
+  s = s.replacingOccurrences(of: "eg..", with: "e.g.").replacingOccurrences(of: "ie..", with: "i.e.")
   s = sub(s, #"(?i)\b(anglo|semi|non|anti|neo|pseudo|quasi)—(?=\p{L})"#, "$1-")       // never stand alone, so that was a hyphen
   s = sub(s, #"(?<=\p{L})—(centred|centered|minded)\b"#, "-$1")
   s = sub(s, #"^[•·]\s*"#, "")
@@ -65,7 +68,7 @@ func tidy(_ input: String) -> String {
 // "fort-" + "night" → fortnight; "wine-of-" + "the-country" keeps its hyphen; "if we had time-" + "unpressured time" keeps it too.
 func join(_ a: String, _ b: String) -> String {
   let long = a.hasSuffix("—")
-  guard a.hasSuffix("-") || long, let last = a.split(separator: " ").last, let first = b.split(separator: " ").first else { return a + " " + b }
+  guard a.hasSuffix("-") || long, let last = a.split(separator: " ").last, let first = b.split(separator: " ").first else { return a + (long ? "" : " ") + b }
   let bits = last.dropLast().split(whereSeparator: { "-—".contains($0) }), next = first.split(whereSeparator: { "-—".contains($0) })
   let l = (bits.last.map(String.init) ?? "").trimmingCharacters(in: .punctuationCharacters), r = (next.first.map(String.init) ?? "").trimmingCharacters(in: .punctuationCharacters)
   if l.isEmpty || r.isEmpty || r.first!.isUppercase || (long && !(known(l + r) && l.count + r.count > 5)) { return a + b }

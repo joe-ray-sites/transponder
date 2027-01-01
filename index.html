@@ -1490,11 +1490,11 @@ function status(it) {
     const now = !r.next || Date.parse(r.next) < Date.now(), n = pagesReady(it), rest = now ? 'The rest is being recorded.' : 'The rest comes after ' + clock(r.next) + '.';
     return { k: now ? 'busy' : 'part', t: n ? n + ' ready to play. ' + rest : playable(it) ? 'The old recording still plays. The new one ' + (now ? 'is being made.' : 'carries on after ' + clock(r.next) + '.') : now ? 'Making the recording. A few minutes.' : 'Waiting for Google’s daily allowance. Recording starts after ' + clock(r.next) + '.' };
   }
-  if (it.req && !(r.req === it.req && (r.stage === 'done' || r.stage === 'error'))) return { k: 'busy', t: has ? 'Making the recording. A few minutes.' : 'Reading the pages. A minute or two.' };
+  if (it.req && !(r.req === it.req && (r.stage === 'done' || r.stage === 'error'))) return { k: 'busy', t: has ? 'Making the recording. A few minutes.' : 'Reading and checking the pages. Five to ten minutes.' };
   if (r.stage === 'error') return { k: 'bad', t: r.error || 'Something went wrong.' };
   if (it.req) return { k: 'done', t: '' };
   if (has) return { k: 'ready', t: 'Words are ready. Choose a voice.' };
-  return { k: 'busy', t: 'Reading the pages. A minute or two.' };
+  return { k: 'busy', t: 'Reading and checking the pages. Five to ten minutes.' };
 }
 const clock = iso => { const d = new Date(iso), t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() || d - Date.now() < 12 * 36e5 ? t : t + ' ' + d.toLocaleDateString([], { weekday: 'long' }); };
 function pagesReady(it) {                        // "First 6 of 10 pages": how far a part recording goes; '' for a whole one
@@ -1715,6 +1715,7 @@ function submitSetup(btn, go) {
 function openItem(id) {
   const it = S.items[id]; if (!it) return;
   const s = status(it), r = res(it), ps = wordsOf(it), n = countWords(ps), check = it.text ? [] : r.check || [];
+  const fixed = it.text || !r.fixes ? '' : (r.mixed ? 'From where the first recording stopped, checked' : 'Checked') + ' against your photos' + (r.fixes.length ? ', and ' + plural(r.fixes.length, 'misread word') + ' put right.' : '.');
   let body = esc(ps.join('\n\n'));
   if (check.length) body = body.replace(new RegExp('\\b(' + check.map(w => w.replace(/[^\p{L}]/gu, '')).filter(Boolean).join('|') + ')\\b', 'gu'), '<mark>$1</mark>');
   const facts = [bookTitle(it), n ? n.toLocaleString() + ' words' : '', r.audio && r.duration ? fmt(r.duration) : n ? 'about ' + plural(Math.max(1, Math.round(n / 150)), 'minute') : '', it.voice && it.req ? it.voice : ''].filter(Boolean).join(' · ');
@@ -1727,7 +1728,7 @@ function openItem(id) {
   if (s.k !== 'done') btns.push('<button class="btn btn-quiet btn-danger" type="button" onclick="askRemove(\'' + id + '\')">Cancel and delete</button>');
   openSheet({ title: it.title, html: '<p class="facts">' + esc(facts) + '</p><p class="form-err" id="formErr" role="alert">' + (s.k === 'bad' ? esc(s.t) : '') + '</p>' + (s.k === 'busy' || s.k === 'part' ? '<p class="facts"><b>' + esc(s.t) + '</b>' + (s.k === 'part' ? ' It carries on by itself; there’s nothing to do. If you’ve turned on billing with Google, tap Try now.' : '') + '</p>' : '') + '<div class="btn-row" style="margin-bottom:16px">' + btns.join('') + '</div>' +
     ((it.photos || []).length ? '<div class="strip">' + it.photos.map((p, i) => '<button type="button" onclick="openPhoto(\'' + id + '\',' + i + ')" aria-label="See photo ' + (i + 1) + '"><img data-path="' + esc(p) + '" alt=""></button>').join('') + '</div>' : '') +
-    (ps.length ? '<span class="eyebrow">The words</span>' + (check.length ? '<p class="facts" style="margin:6px 0 0">' + plural(check.length, 'word') + ' may be misread, marked below.</p>' : '') + '<div class="words-view" tabindex="0">' + body.split('\n\n').map(p => '<p>' + p + '</p>').join('') + '</div>' : '') +
+    (ps.length ? '<span class="eyebrow">The words</span>' + (fixed ? '<p class="facts" style="margin:6px 0 0">' + fixed + '</p>' : '') + (check.length ? '<p class="facts" style="margin:6px 0 0">' + plural(check.length, 'word') + ' may be misread, marked below.</p>' : '') + '<div class="words-view" tabindex="0">' + body.split('\n\n').map(p => '<p>' + p + '</p>').join('') + '</div>' : '') +
     '<div class="btn-row"><button class="btn btn-sm btn-quiet" type="button" onclick="reorder(this,\'' + id + '\',-1)">Move earlier</button><button class="btn btn-sm btn-quiet" type="button" onclick="reorder(this,\'' + id + '\',1)">Move later</button></div>' + (s.k === 'done' ? '<p style="text-align:center;margin-top:10px"><button class="link-btn link-btn--danger" type="button" onclick="askRemove(\'' + id + '\')">Remove from library</button></p>' : '') });
   hydrate($('tp-sheet-body'));
 }

@@ -6,7 +6,7 @@ A small open model that can see (Qwen3-VL, Apache-2.0) runs on the same Mac thro
   3. a correction is made only if the picture shows it and the words fit. It never rewrites: what the author wrote stays, oddities included.
 Without the model (not downloaded, won't start, out of time) the words simply stay as ocr.swift left them.
 """
-import base64, concurrent.futures, difflib, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
+import base64, collections, concurrent.futures, difflib, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 
 # Measured on GitHub's Mac (5 cores, no real graphics chip), 2027-01-01: on the processor about 6 s a line and 18 s a page; on the graphics chip
 # 2-3 times slower. The 8B model is twice as slow again; the 2B one makes lines up.
@@ -121,10 +121,10 @@ def alike(x, y):
 
 
 def settle(eyes, line, unknown, before, after):
-    """One line, looked at again. Returns (line, [[was, now]])."""
+    """One line, looked at again. Returns (line, [[was, now]], the words the picture bears out)."""
     seen, text, fixed = eyes.line(line["image"]), line["text"], []
     if alike(bare(seen), bare(text)) < 0.6:                       # it copied out some other line, or made one up
-        return text, fixed
+        return text, fixed, set()
     todo, words = changes(text, seen)
     sure = len(todo) == 1 and len(words) > 5                      # the two agree on all the rest of the line
     others = [set(bare(w) for w in o.split()) for o in line["others"]]
@@ -132,7 +132,7 @@ def settle(eyes, line, unknown, before, after):
         was, now = words[i:j], put
         edge = i == 0 or j == len(words)                          # words cut at the ends of a line belong to the joining of lines: leave those
         backed = bool(now) and all(any(bare(w) in o for o in others) for w in now)
-        bad_was, bad_now = unknown(was), unknown(now)
+        bad_was, bad_now = unknown(was), unknown(now, 1)
         if bad_now and not backed or not now and not (bad_was and len("".join(was)) < 4):
             continue
         if not was and not (backed or sure):
@@ -155,92 +155,99 @@ def settle(eyes, line, unknown, before, after):
         if not was:                                               # a word that had been skipped: name it by its neighbour
             was, now = ([words[i - 1]], [words[i - 1]] + now) if i else ([words[i + len(now)]], now + [words[i + len(now)]])
         fixed.append([" ".join(was), " ".join(now)])
-    return " ".join(words), fixed
+    return " ".join(words), fixed, {bare(w) for w in seen.split()}
 
 
 def review(pages, eyes, dictionary, limit):
-    """Correct pages in place. Returns [[was, now], ...]."""
-    end, memo, fixes = time.time() + limit, {}, []
+    """Correct pages in place, the likeliest slips first, for as long as `limit` seconds allow. Returns [[was, now], ...]."""
+    end, memo, fixes, seen = time.time() + limit, {}, [], set()
+    left = lambda: time.time() < end
+    letters = lambda t: re.sub(r"[\W_]", "", t).lower()
+    plain = lambda t: [w for w in re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)*", t) if "'" not in w and len(w) > 2 and w.isascii()]
+    count = collections.Counter(w for p in pages for l in p["lines"] for w in plain(l["text"]))
 
-    def unknown(words):
+    def unknown(words, spare=0):
+        """Those no dictionary has. With `spare`, a word seen more than that many times in these pages counts as known: a name."""
         ws = [re.sub(r"^\W+|\W+$", "", w) for w in " ".join(words).replace("—", " ").replace("-", " ").split()]
         ws = [w for w in ws if len(w) > 1 and w.isascii()]
         new = [w for w in ws if w not in memo]
         if new:
             bad = set(dictionary(new))
             memo.update({w: w in bad for w in new})
-        return [w for w in ws if memo[w]]
-
-    left = lambda: time.time() < end
-    letters = lambda t: re.sub(r"[\W_]", "", t).lower()
-
-    def doubtful(p, l):
-        """Worth a look: a word no dictionary knows, or another reading with other letters that are also words."""
-        if any(c in re.findall(r"[^\W\d_]+", l["text"]) for c in p["check"]):
-            return True
-        for o in l["others"]:
-            if letters(o) != letters(l["text"]) and o.isascii():
-                if any(now and not unknown(now) for _, _, now in changes(l["text"], o)[0]):
-                    return True
-        return False
+        return [w for w in ws if memo[w] and not (spare and count[w] >= spare)]
 
     def look(p, k):
-        if not left():
-            return None
+        """Look at a line again, and put right what the picture shows to be wrong."""
         ls = p["lines"]
-        return settle(eyes, ls[k], unknown, ls[k - 1]["text"].split() if k else [], ls[k + 1]["text"].split() if k + 1 < len(ls) else [])
+        if (id(p), k) in seen or not ls[k].get("image") or len(ls[k]["text"].split()) < 2 or not left():
+            return
+        seen.add((id(p), k))
+        try:
+            _, found, there = settle(eyes, ls[k], unknown, ls[k - 1]["text"].split() if k else [], ls[k + 1]["text"].split() if k + 1 < len(ls) else [])
+        except Exception as e:
+            return say("look", type(e).__name__, e)
+        for c in [c for c in p["check"] if bare(c) in there and c in plain(ls[k]["text"])]:
+            for q in pages:                                       # an odd word that is there in the picture too is the author's: "godsister"
+                q["check"] = [x for x in q["check"] if x != c]
+        for was, now in found:
+            if swap(p, ls[k]["text"], was, now):
+                fixes.append([was, now])
 
-    def sense(p):
-        """Lines to look at because the page doesn't make sense there."""
-        if not left():
-            return None
-        flat = [(bare(w), k) for k, l in enumerate(p["lines"]) for w in l["text"].split()]
-        out = set()
-        for text, fix in eyes.odd("\n\n".join(p["paras"])):
-            want = [bare(w) for w in text.split()]
-            if len(want) < 2 or letters(text) == letters(fix):
-                continue
-            n, at = max(((sum(a == b for a, (b, _) in zip(want, flat[i:])), -i) for i in range(len(flat))), default=(0, 0))
-            if n >= max(2, len(want) * 0.7):
-                out |= {k for _, k in flat[-at:-at + len(want)]}
-        return out
+    def passed_over():                                            # whole lines nobody read, mostly a last word on its own
+        for p in pages:
+            for m in p.get("missed", []):
+                try:
+                    if left() and restore(p, m, eyes, unknown):
+                        fixes.append(["", m["found"]])
+                except Exception as e:
+                    say("missed", type(e).__name__, e)
 
-    for p in pages:                                               # whole lines that were passed over, mostly a last word on its own
-        for m in p.get("missed", []):
-            try:
-                if left() and restore(p, m, eyes, unknown):
-                    fixes.append(["", m["found"]])
-            except Exception as e:
-                say("missed", type(e).__name__, e)
-    with concurrent.futures.ThreadPoolExecutor(1) as pool:
-        seen, done, late = set(), [], 0
-        def add(p, k):
-            if (id(p), k) not in seen and p["lines"][k].get("image") and len(p["lines"][k]["text"].split()) > 1:
-                seen.add((id(p), k))
-                done.append((p, k, pool.submit(look, p, k)))
+    def strange():                                                # words no dictionary has; a capital and a second appearance make it a name
+        odd, had = set(unknown(list(count))), set()
         for p in pages:
             for k, l in enumerate(p["lines"]):
-                if doubtful(p, l):
-                    add(p, k)
-        for p, job in [(p, pool.submit(sense, p)) for p in pages if sum(len(t.split()) for t in p["paras"]) > 30]:
+                new = {w for w in plain(l["text"]) if w in odd and w not in had and (w[0].islower() or count[w] == 1)}
+                if new:
+                    had |= new
+                    look(p, k)
+
+    def senseless():                                              # real words in the wrong place: "mere omen" for "mere women"
+        late = 0
+        for p in pages:
+            if sum(len(t.split()) for t in p["paras"]) < 30:
+                continue
+            if not left():
+                late += 1
+                continue
+            flat = [(bare(w), k) for k, l in enumerate(p["lines"]) for w in l["text"].split()]
             try:
-                found = job.result()
-                late += found is None
-                for k in sorted(found or ()):
-                    add(p, k)
+                places = eyes.odd("\n\n".join(p["paras"]))
             except Exception as e:
                 say("sense", type(e).__name__, e)
-        for p, k, job in done:
-            try:
-                got = job.result()
-                late += got is None
-            except Exception as e:
-                say("look", type(e).__name__, e)
                 continue
-            for was, now in got[1] if got else []:
-                if swap(p, p["lines"][k]["text"], was, now):
-                    fixes.append([was, now])
-        say("looked at", len(done), "lines, put", len(fixes), "right, in", round(limit - (end - time.time())), "s;", late, "left for want of time")
+            for text, fix in places:
+                want = [bare(w) for w in text.split()]
+                if not want or letters(text) == letters(fix):
+                    continue
+                n, at = max(((sum(a == b for a, (b, _) in zip(want, flat[i:])), -i) for i in range(len(flat))), default=(0, 0))
+                if n >= max(min(2, len(want)), len(want) * 0.7):
+                    for k in sorted({k for _, k in flat[-at:-at + len(want)]}):
+                        look(p, k)
+        return late
+
+    def disputed():                                               # another reading saw other letters, and they are words too
+        for p in pages:
+            for k, l in enumerate(p["lines"]):
+                if any(letters(o) != letters(l["text"]) and o.isascii() and any(now and not unknown(now) for _, _, now in changes(l["text"], o)[0]) for o in l["others"]):
+                    look(p, k)
+
+    passed_over()
+    strange()
+    first = len(seen)
+    late = senseless()
+    second = len(seen)
+    disputed()
+    say("looked at %d + %d + %d lines, put %d right, in %d s; %d pages not read for sense; spent" % (first, second - first, len(seen) - second, len(fixes), limit - (end - time.time()), late), eyes.spent)
     return fixes
 
 
@@ -322,16 +329,17 @@ class Setup:
         os.replace(path + ".new", path)
 
     def review(self, pages, dictionary, limit):
+        """[[was, now], ...], or None if there was no second look."""
         if not self.folder or limit < 20:
-            return []
+            return None
         self.job.join(300)
         if not self.eyes:
-            return []
+            return None
         try:
             return review(pages, self.eyes, dictionary, limit)
         except Exception as e:                                    # a check that fails must never cost the words themselves
             say("stopped:", type(e).__name__, e)
-            return []
+            return None
 
     def close(self):
         if self.eyes:
