@@ -1,18 +1,21 @@
-/* Dogear's mark in three.js: the loading screen, and the live mark on Home.
-   A book opens and a golden retriever rises out of it. He barks, and every bark sends a wave out of his mouth; pages
-   lift off the book into the barking and shake into sound. The last two waves stay. Then he takes a breath, and one
-   huge bark clears the screen to Home, where the mark glides to its place.
+/* Dewey in three.js: the loading screen, and live on Home.
+   A book opens, and its light finds a golden retriever lying behind it with a paw on the page. He glances down and reads
+   aloud: every bark sends a wave out of his mouth, and pages lift off the book into it and shake into sound. The last two
+   waves stay. Then he takes a breath, and one huge bark clears the screen to Home, where he glides to his place.
 
-   The dog is two pictures Gemini made, mouth open (dog-open) and shut (dog-closed), on a surface pushed into his
-   shape by dog-shape.png (red: depth, green: his ear, blue: the scarf's end). His glasses and the book are real
-   geometry. Every frame is a pure function of t (seconds), so renderAt(t) can draw any moment. */
+   Dewey is Gemini's picture of him (dewey-open), and of his mouth shut (dewey-shut), on a surface pushed into his shape by
+   dewey-shape.png (red: depth; green: what swings, his ear, the scarf's end and his tail; blue: his head). The book is its
+   own picture on two halves that fold at the spine. His glasses, the waves and the pages are geometry.
+   Every frame is a pure function of t (seconds), so renderAt(t) can draw any moment. */
 import * as THREE from './three.module.min.js';
 
 /* The mark is 2x2, y up. Its two arcs are the first rings of a wave from the mouth. */
-const CAM = 9, WIRE = 0.02, ARC = 0.5, R1 = 0.47, R2 = 0.69, AIM = 10 * Math.PI / 180;
-/* Where a point of the dog's picture (0 to 1, y down) sits, and how deep his shape goes. */
-const SIZE = 1.68, DEEP = 0.62, PX = u => (u - 0.36) * SIZE - 0.24, PY = v => (0.93 - v) * SIZE - 0.62, PZ = d => (d - 0.62) * DEEP;
-const LIFT = 0.16, TILT = 0.5, BOOK = new THREE.Vector3(-0.05, -0.74, 0), WIDE = 0.86, LONG = 0.47;      // the book lies tilted towards us
+const CAM = 9, WIRE = 0.019, ARC = 0.5, R1 = 0.4, R2 = 0.58, AIM = 10 * Math.PI / 180;
+/* Where a point of the picture (0 to 1, y down) sits, and how deep his shape goes. Seen straight on, it is exactly the picture. */
+const SIZE = 1.92, DEEP = 0.7, PX = u => (u - 0.5) * SIZE, PY = v => (0.5 - v) * SIZE, PZ = d => (d - 0.7) * DEEP;
+const SHUT = [0.3092, 0.1034, 0.3678], PAGES = [0.0448, 0.7701, 0.7724, 0.2207], GUTTER = 0.4345;      // where the smaller pictures belong
+const BACK = 0.79, FRONT = 0.965, NEAR = 0.26, FAR = -0.24;                                            // the book lies from FAR to NEAR
+const PAGE = [0.6, 0.87], WIDE = 0.56, LONG = 0.17;                                        // the right-hand page, where loose ones start
 const RINGS = 8, SHEETS = 6, MOTES = 90;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const smooth = (a, b, x) => { const u = clamp((x - a) / (b - a)); return u * u * (3 - 2 * u); };
@@ -26,14 +29,12 @@ const LAST = 3.95;                                                       // the 
 const RELEASE = 5.55;                                                    // the huge one
 export const END = RELEASE + 1.3;
 
-/* How high the open page stands, u 0 (gutter) to 1 (outside). */
-const rise = u => 0.03 + 0.12 * (1 - Math.exp(-9 * u)) * (1 - 0.5 * u * u);
-
-/* uFold shuts the book about its gutter; uVib shakes. */
+/* uVib shakes. flat() keeps the picture true from the front, however deep a point is. */
 const RAIL = `
-  uniform float uT, uVib, uFold;
+  uniform float uT, uVib;
   vec3 shaken(vec3 p){ return p + uVib * vec3(sin(p.y * 15.0 + uT * 57.0), sin(p.x * 12.0 - uT * 49.0) + 0.5 * sin(p.x * 23.0 + uT * 71.0), 0.7 * sin(p.x * 9.0 + uT * 43.0)); }
-  vec3 folded(vec3 p, float side){ float a = side * uFold * 1.5, c = cos(a), s = sin(a); return vec3(p.x * c - p.y * s, p.x * s + p.y * c, p.z); }`;
+  vec3 flat_(vec3 p){ return vec3(p.xy * (1.0 - p.z / ${CAM.toFixed(1)}), p.z); }
+  float lit(vec2 p, float l){ return smoothstep(0.0, 0.5, l * 2.7 - length((p - vec2(-0.1, -0.7)) * vec2(0.85, 1.0))); }`;
 const METAL = `
   varying vec3 vN; varying float vU; uniform float uDraw, uHot, uA;
   void main(){
@@ -65,45 +66,45 @@ const TEXT = `
 
 /* ── the dog ── */
 const DOG_V = RAIL + `
-  uniform sampler2D uShape; uniform mat4 uHead; uniform float uFlap, uSway, uRise; uniform vec3 uCut; varying vec2 vUv; varying float vUp;
+  uniform sampler2D uShape; uniform mat4 uHead; uniform float uFlap, uSway, uWag, uBreath; varying vec2 vUv; varying vec2 vP;
+  vec2 swung(vec2 p, vec2 root, float a){ vec2 q = p - root; float c = cos(a), s = sin(a); return root + vec2(q.x * c - q.y * s, q.x * s + q.y * c); }
   void main(){
     vUv = uv; vec3 m = texture2D(uShape, uv).rgb;
-    vec3 p = vec3((uv.x - 0.36) * ${SIZE} - 0.24, (0.93 - uv.y) * ${SIZE} - 0.62, (m.r - 0.62) * ${DEEP});
-    float e = m.g * smoothstep(0.2, 0.5, uv.y), a = -0.3 * uFlap * e, c = cos(a), s = sin(a);           // the ear swings from its root
-    vec2 root = vec2(${PX(0.345).toFixed(3)}, ${PY(0.22).toFixed(3)}), q = p.xy - root; p.xy = root + vec2(q.x * c - q.y * s, q.x * s + q.y * c); p.z += 0.12 * abs(uFlap) * e;
-    float line = 0.5 + 0.2 * smoothstep(0.2, 0.42, uv.x), h = max(m.g, 1.0 - smoothstep(line - 0.1, line + 0.05, uv.y));
-    p = mix(p, (uHead * vec4(p, 1.0)).xyz, h);                                                         // the head turns, the scarf stays
-    float t = m.b * smoothstep(0.66, 1.0, uv.y); p.x += uSway * t; p.z += 0.3 * abs(uSway) * t;
-    p.y += uRise; vUp = dot(p, vec3(0.0, uCut.xy)) - uCut.z;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(shaken(p), 1.0);
+    vec3 p = vec3((uv.x - 0.5) * ${SIZE}, (0.5 - uv.y) * ${SIZE}, (m.r - 0.7) * ${DEEP});
+    float top = 1.0 - step(0.36, uv.y), tail = step(0.72, uv.x), e = m.g * top * smoothstep(0.05, 0.24, uv.y), t = m.g * (1.0 - top) * (1.0 - tail) * smoothstep(0.5, 0.74, uv.y);
+    p.xy = swung(p.xy, vec2(${PX(0.284).toFixed(3)}, ${PY(0.08).toFixed(3)}), -0.3 * uFlap * e); p.z += 0.1 * abs(uFlap) * e;      // the ear swings from its root
+    p = mix(p, (uHead * vec4(p, 1.0)).xyz, m.b);                                                      // the head turns, the scarf stays
+    p.x += uSway * t; p.z += 0.3 * abs(uSway) * t;
+    p.xy = swung(p.xy, vec2(${PX(0.81).toFixed(3)}, ${PY(0.66).toFixed(3)}), uWag * m.g * tail * smoothstep(0.8, 0.96, uv.x));
+    p.y += uBreath * (1.0 - smoothstep(0.42, 0.75, uv.y)); vP = p.xy;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(shaken(flat_(p)), 1.0);
   }`;
-/* Any moment of a bark from the two pictures: round the corner of his mouth, the jaw is turned to where it should be in
-   each of them, and one gives way to the other. Angles are in degrees, clockwise from straight right. */
-const DOG_F = `
-  uniform sampler2D uOpen, uShut; uniform float uJaw, uHot, uPass; uniform vec4 uLens; varying vec2 vUv; varying float vUp;
+/* A bark: the open jaw is turned about the corner of his mouth, and below about half open gives way to the picture of it
+   shut. That passes in a few frames, so nothing should hold uJaw between 0.3 and 0.65. Angles: degrees, clockwise from right. */
+const DOG_F = RAIL + `
+  uniform sampler2D uOpen, uShut; uniform float uJaw, uHot, uPass, uLit; uniform vec4 uLens; varying vec2 vUv; varying vec2 vP;
   float span(float x, float a, float b, float c, float d){ return c + (x - a) / (b - a) * (d - c); }
   void main(){
-    if (vUp < 0.0) discard;
-    const vec2 hinge = vec2(0.5, 0.455); vec2 d = vUv - hinge, a = vUv, b = vUv; float r = length(d), f = degrees(atan(d.y, d.x)), k = smoothstep(0.3, 0.7, uJaw);
-    float low = mix(-5.0, 16.0, uJaw), chin = mix(26.0, 45.0, uJaw);
+    const vec2 hinge = vec2(0.396, 0.2523); vec2 d = vUv - hinge, a = vUv; float r = length(d), f = degrees(atan(d.y, d.x)), k = smoothstep(0.35, 0.6, uJaw);
+    float J = max(uJaw, 0.55), low = mix(-5.0, 16.0, J), chin = mix(26.0, 45.0, J);
     if (f > -10.0 && f < 105.0) {
-      vec2 g;
-      if (f < low) { g = vec2(span(f, -10.0, low, -10.0, 16.0), span(f, -10.0, low, -10.0, -5.0)); k = smoothstep(0.0, 0.12, uJaw); }
-      else if (f < chin) g = vec2(span(f, low, chin, 16.0, 45.0), span(f, low, chin, -5.0, 26.0));
-      else g = vec2(span(f, chin, 105.0, 45.0, 105.0), span(f, chin, 105.0, 26.0, 105.0));
-      g = radians(g); a = hinge + r * vec2(cos(g.x), sin(g.x)); b = hinge + r * vec2(cos(g.y), sin(g.y));
+      float g = f < low ? span(f, -10.0, low, -10.0, 16.0) : f < chin ? span(f, low, chin, 16.0, 45.0) : span(f, chin, 105.0, 45.0, 105.0);
+      float reach = mix(0.2, 0.08, smoothstep(40.0, 52.0, f)), on = 1.0 - smoothstep(reach, reach + mix(0.02, 0.05, smoothstep(40.0, 52.0, f)), r);        // his jaw, not his chest
+      g = radians(mix(f, g, on)); a = hinge + r * vec2(cos(g), sin(g));
     }
-    vec4 A = texture2D(uOpen, a), B = texture2D(uShut, b), c = mix(B, A, k); c.rgb = mix(B.rgb * B.a, A.rgb * A.a, k) / max(c.a, 0.01);
+    vec2 q = (vUv - vec2(${SHUT[0]}, ${SHUT[1]})) / ${SHUT[2]}, w = smoothstep(0.0, 0.08, q) * (1.0 - smoothstep(0.92, 1.0, q));
+    k = mix(1.0, k, w.x * w.y * (1.0 - smoothstep(0.222, 0.25, r)));
+    vec4 A = texture2D(uOpen, a), B = k < 1.0 ? texture2D(uShut, clamp(q, 0.0, 1.0)) : A, c = mix(B, A, k); c.rgb = mix(B.rgb * B.a, A.rgb * A.a, k) / max(c.a, 0.01);
     if (uPass < 0.5 ? c.a < 0.6 : (c.a >= 0.6 || c.a < 0.02)) discard;                 // solid first, then the wisps of fur over what is behind
-    float ring = (length((vUv - uLens.xy - vec2(0.004, 0.01)) / uLens.zw) - 1.0) * 9.0;
+    float ring = (length((vUv - uLens.xy - vec2(0.003, 0.007)) / uLens.zw) - 1.0) * 9.0, L = lit(vP, uLit), edge = 1.0 - lit(vP, uLit - 0.3);
     c.rgb *= 1.0 - 0.3 * exp(-ring * ring);                                            // the glasses' shadow on his fur
-    c.rgb *= mix(0.45, 1.0, smoothstep(0.0, 0.2, vUp));                                // and his own, down in the book
-    c.rgb = c.rgb * (1.0 + 0.12 * uHot) + vec3(0.9, 0.55, 0.2) * uHot * 0.1 * smoothstep(0.5, 0.8, vUv.x);
-    gl_FragColor = vec4(c.rgb, uPass < 0.5 ? 1.0 : c.a / 0.6);
+    c.rgb = mix(c.rgb, c.rgb * vec3(1.28, 0.98, 0.68), edge * 0.75);                     // first seen by the light of the book
+    c.rgb = c.rgb * (1.0 + 0.12 * uHot) + vec3(0.9, 0.55, 0.2) * uHot * 0.1 * smoothstep(0.35, 0.6, vUv.x) * (1.0 - smoothstep(0.3, 0.5, vUv.y));
+    gl_FragColor = vec4(c.rgb, L * (uPass < 0.5 ? 1.0 : c.a / 0.6)); if (gl_FragColor.a < 0.01) discard;
   }`;
 const PICTURES = {}; let coming;
 /* The dog's pictures. createSplash and createHero need them, so wait for this first. */
-export const ready = () => coming || (coming = Promise.all(['dog-open.webp', 'dog-closed.webp', 'dog-shape.png'].map(async n => { const i = new Image(); i.src = new URL(n, import.meta.url); await i.decode(); PICTURES[n] = i; })));
+export const ready = () => coming || (coming = Promise.all(['dewey-open.webp', 'dewey-shut.webp', 'dewey-book.webp', 'dewey-shape.png'].map(async n => { const i = new Image(); i.src = new URL(n, import.meta.url); await i.decode(); PICTURES[n] = i; })));
 
 export function createStage(canvas, { background = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -111,68 +112,83 @@ export function createStage(canvas, { background = false } = {}) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 60), mark = new THREE.Group();
   camera.position.z = CAM; scene.add(mark);
   const trash = [], keep = x => { trash.push(x); return x; };
-  const uT = { value: 0 }, uVib = { value: 0 }, uFold = { value: 0 }, uHot = { value: 0 }, none2 = { value: 0 }, px = { value: 1 };
+  const uT = { value: 0 }, uVib = { value: 0 }, uFold = { value: 0 }, uHot = { value: 0 }, uLit = { value: 1 }, px = { value: 1 };
   const add = (geo, mat, order, to = mark) => { const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.renderOrder = order; to.add(m); return m; };
   const shader = o => keep(new THREE.ShaderMaterial({ transparent: true, depthWrite: false, ...o }));
 
   const picture = n => { const t = keep(new THREE.Texture(PICTURES[n])); t.flipY = false; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t; };
-  const MOUTH = new THREE.Vector3(PX(0.62), PY(0.48), 0), cut = new THREE.Vector3(Math.cos(TILT), Math.sin(TILT), 0); cut.z = (BOOK.y + 0.09) * cut.x;
+  const MOUTH = new THREE.Vector3(PX(0.4834), PY(0.2708), 0);
 
   /* ── the dog ── */
-  const dog = { uT, uVib, uHot, uShape: { value: picture('dog-shape.png') }, uOpen: { value: picture('dog-open.webp') }, uShut: { value: picture('dog-closed.webp') }, uHead: { value: new THREE.Matrix4() }, uFlap: { value: 0 }, uSway: { value: 0 }, uRise: { value: 0 }, uJaw: { value: 0 }, uCut: { value: cut }, uLens: { value: new THREE.Vector4(0.592, 0.303, 0.05, 0.056) } };
+  const dog = { uT, uVib, uHot, uLit, uShape: { value: picture('dewey-shape.png') }, uOpen: { value: picture('dewey-open.webp') }, uShut: { value: picture('dewey-shut.webp') }, uHead: { value: new THREE.Matrix4() }, uFlap: { value: 0 }, uSway: { value: 0 }, uWag: { value: 0 }, uBreath: { value: 0 }, uJaw: { value: 0 }, uLens: { value: new THREE.Vector4(0.4635, 0.1416, 0.0365, 0.0409) } };
   dog.uShape.value.generateMipmaps = false; dog.uShape.value.minFilter = THREE.LinearFilter;
-  const skin = keep(new THREE.PlaneGeometry(1, 1, 150, 150)); { const uv = skin.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); }
-  const fur = [0, 1].map(k => add(skin, shader({ uniforms: { ...dog, uPass: { value: k } }, vertexShader: DOG_V, fragmentShader: DOG_F, side: THREE.DoubleSide, transparent: !!k, depthWrite: !k }), k ? 0.5 : 0));
+  const skin = keep(new THREE.PlaneGeometry(1, 1, 200, 200)); { const uv = skin.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); }
+  const fur = [0, 1].map(k => add(skin, shader({ uniforms: { ...dog, uPass: { value: k } }, vertexShader: DOG_V, fragmentShader: DOG_F, side: THREE.DoubleSide, depthWrite: !k }), k ? 0.5 : 0));
 
   /* ── his glasses: wire, glass and one arm, resting on his nose and moving with his head ── */
-  const glasses = new THREE.Group(), frame = new THREE.Group(), neck = new THREE.Vector3(PX(0.4), PY(0.68), -0.05); glasses.matrixAutoUpdate = false; mark.add(glasses); glasses.add(frame);
+  const glasses = new THREE.Group(), frame = new THREE.Group(), neck = new THREE.Vector3(PX(0.3224), PY(0.4161), -0.05), face = new THREE.Group(); glasses.matrixAutoUpdate = false; mark.add(glasses); glasses.add(face); face.add(frame);
+  face.scale.setScalar(0.8337); face.position.set(-0.1957, 0.3272, 0.03);                      // they were fitted to a closer picture of him
   const LENS = 0.092, APART = 0.118;
-  frame.position.set(PX(0.667), PY(0.279), 0.222); frame.rotation.set(-0.12, 0.62, 0.1, 'YXZ');
+  frame.position.set(0.276, 0.474, 0.222); frame.rotation.set(-0.12, 0.62, 0.1, 'YXZ');
   const wire = shader({
-    transparent: false, depthWrite: true, uniforms: { uCut: dog.uCut, uRise: dog.uRise },
-    vertexShader: 'varying vec3 vN; varying float vUp; uniform vec3 uCut; void main(){ vN = normalMatrix * normal; vec4 p = modelMatrix * vec4(position, 1.0); vUp = dot(p.xyz, vec3(0.0, uCut.xy)) - uCut.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `varying vec3 vN; varying float vUp; void main(){ if (vUp < 0.0) discard; vec3 n = normalize(vN); float up = n.y * 0.5 + 0.5;
+    depthWrite: true, uniforms: { uLit, uT, uVib },
+    vertexShader: RAIL + 'varying vec3 vN; varying float vUp; uniform float uLit; void main(){ vN = normalMatrix * normal; vUp = lit((modelMatrix * vec4(position, 1.0)).xy, uLit); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec3 vN; varying float vUp; void main(){ if (vUp < 0.02) discard; vec3 n = normalize(vN); float up = n.y * 0.5 + 0.5;
       float a = pow(max(0.0, dot(n, normalize(vec3(-0.5, 0.7, 0.75)))), 18.0), b = pow(max(0.0, dot(n, normalize(vec3(0.75, 0.15, 0.5)))), 12.0);
-      gl_FragColor = vec4(vec3(0.045, 0.045, 0.05) + vec3(0.1, 0.095, 0.09) * up * up + vec3(1.0, 0.93, 0.82) * a * 0.75 + vec3(0.25, 0.5, 0.52) * b * 0.5, 1.0); }`,
+      gl_FragColor = vec4(vec3(0.045, 0.045, 0.05) + vec3(0.1, 0.095, 0.09) * up * up + vec3(1.0, 0.93, 0.82) * a * 0.75 + vec3(0.25, 0.5, 0.52) * b * 0.5, vUp); }`,
   });
   const glass = shader({
-    side: THREE.DoubleSide, uniforms: { uCut: dog.uCut },
-    vertexShader: 'varying vec2 vP; varying vec3 vN; varying float vUp; uniform vec3 uCut; void main(){ vP = uv * 2.0 - 1.0; vN = normalMatrix * normal; vec4 p = modelMatrix * vec4(position, 1.0); vUp = dot(p.xyz, vec3(0.0, uCut.xy)) - uCut.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `varying vec2 vP; varying vec3 vN; varying float vUp; void main(){ if (vUp < 0.0) discard; vec3 n = normalize(vN); float s = vP.x * 0.8 + vP.y * 0.6 + n.x * 1.6 - 0.75;
+    side: THREE.DoubleSide, uniforms: { uLit, uT, uVib },
+    vertexShader: RAIL + 'varying vec2 vP; varying vec3 vN; varying float vUp; uniform float uLit; void main(){ vP = uv * 2.0 - 1.0; vN = normalMatrix * normal; vUp = lit((modelMatrix * vec4(position, 1.0)).xy, uLit); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec2 vP; varying vec3 vN; varying float vUp; void main(){ vec3 n = normalize(vN); float s = vP.x * 0.8 + vP.y * 0.6 + n.x * 1.6 - 0.75;
       float streak = smoothstep(-0.14, -0.06, s) * (1.0 - smoothstep(0.1, 0.16, s)) + 0.6 * smoothstep(0.24, 0.27, s) * (1.0 - smoothstep(0.31, 0.35, s)), edge = smoothstep(0.7, 1.0, length(vP));
-      gl_FragColor = vec4(vec3(0.93, 0.98, 1.0), 0.05 + 0.17 * streak * (0.5 + 0.5 * vP.y) + 0.12 * edge); }`,
+      gl_FragColor = vec4(vec3(0.93, 0.98, 1.0), vUp * (0.05 + 0.17 * streak * (0.5 + 0.5 * vP.y) + 0.12 * edge)); }`,
   });
-  const tube = (pts, r, to, n = 40) => add(keep(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n, r, 10)), wire, 0, to);
+  const tube = (pts, r, to, n = 40) => add(keep(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n, r, 10)), wire, 0.2, to);
   for (const s of [-1, 1]) {
-    const at = new THREE.Vector3(s * APART, -0.02, -0.012); add(keep(new THREE.TorusGeometry(LENS, 0.0075, 12, 64).translate(at.x, at.y, at.z)), wire, 0, frame);
+    const at = new THREE.Vector3(s * APART, -0.02, -0.012); add(keep(new THREE.TorusGeometry(LENS, 0.0075, 12, 64).translate(at.x, at.y, at.z)), wire, 0.2, frame);
     add(keep(new THREE.CircleGeometry(LENS, 40).translate(at.x, at.y, at.z)), glass, 0.7, frame);
   }
   tube([[-0.03, 0.006, -0.01], [-0.017, 0.027, 0.012], [0, 0.033, 0.018], [0.017, 0.027, 0.012], [0.03, 0.006, -0.01]].map(p => new THREE.Vector3(...p)), 0.0075, frame);
   frame.updateMatrix(); const pin = new THREE.Vector3(-APART - LENS, 0.005, -0.012).applyMatrix4(frame.matrix);
-  tube([pin, new THREE.Vector3(pin.x - 0.03, pin.y + 0.006, pin.z - 0.004), new THREE.Vector3(PX(0.45), PY(0.317), PZ(0.76) + 0.06), new THREE.Vector3(PX(0.355), PY(0.335), PZ(0.7))], 0.0075, glasses);
-  add(keep(new THREE.SphereGeometry(0.0125, 12, 10).translate(pin.x, pin.y, pin.z)), wire, 0, glasses);
+  tube([pin, new THREE.Vector3(pin.x - 0.03, pin.y + 0.006, pin.z - 0.004), new THREE.Vector3(-0.089, 0.41, 0.147), new THREE.Vector3(-0.248, 0.38, 0.05)], 0.0075, face);
+  add(keep(new THREE.SphereGeometry(0.0125, 12, 10).translate(pin.x, pin.y, pin.z)), wire, 0.2, face);
 
-  /* ── the book ── */
-  const book = new THREE.Group(); book.position.copy(BOOK); book.rotation.x = TILT; mark.add(book);
-  const LIGHT = 'vec3 lit(vec3 c, vec3 n){ float key = max(0.0, dot(n, normalize(vec3(-0.45, 0.8, 0.65)))), rim = pow(1.0 - abs(n.z), 3.0); return c * (0.4 + 0.68 * key) + vec3(0.1, 0.3, 0.32) * rim * 0.16; }';
-  const bound = (frag, side, more) => shader({
-    transparent: false, depthWrite: true, side: THREE.DoubleSide, uniforms: { uT, uVib, uFold, uHot, uDog: none2, uSide: { value: side }, ...more },
-    vertexShader: RAIL + 'uniform float uSide; varying vec2 vUv; varying vec3 vN, vP; void main(){ vUv = uv; vP = position; vN = normalMatrix * folded(normal, uSide); gl_Position = projectionMatrix * modelViewMatrix * vec4(shaken(folded(position, uSide)), 1.0); }',
-    fragmentShader: LIGHT + 'varying vec2 vUv; varying vec3 vN, vP; uniform float uT, uVib, uHot, uDog; ' + frag,
-  });
-  const grid = (nx, ny, at) => { const g = keep(new THREE.PlaneGeometry(1, 1, nx, ny)), p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) p.setXYZ(i, ...at(uv.getX(i), uv.getY(i), uv, i)); g.computeVertexNormals(); return g; };
-  for (const side of [-1, 1]) {
-    const out = u => Math.pow(u, 1.5);                                                    // more of the surface where the page curls
-    add(grid(30, 1, (u, v, uv, i) => { const w = out(u); uv.setX(i, side > 0 ? w : 1 - w); return [side * w * WIDE, rise(w), LONG - 2 * LONG * v]; }), bound(TEXT + `void main(){ vec3 n = normalize(vN); if (n.y < 0.0) n = -n;
-        float u = ${side > 0 ? 'vUv.x' : '1.0 - vUv.x'}, ink = print(vUv, ${side + 3}.0, uVib * 30.0, uT); vec2 d = (vP.xz - vec2(-0.2, 0.0)) / vec2(0.72, 0.34);
-        vec3 c = mix(vec3(0.975, 0.94, 0.865), vec3(0.27, 0.24, 0.21), ink * 0.62) * mix(0.5, 1.0, smoothstep(0.0, 0.13, u)) * (1.0 - 0.5 * uDog * exp(-dot(d, d) * 1.1));
-        gl_FragColor = vec4(lit(c * 1.06, n) + vec3(1.0, 0.7, 0.3) * uHot * 0.07, 1.0); }`, side), 0, book);
-    const EDGE = 'void main(){ vec3 n = normalize(vN); if (n.z < 0.0) n = -n; float s = 0.5 + 0.5 * sin(vUv.y * 75.0 + sin(vUv.x * 9.0) * 0.8); gl_FragColor = vec4(lit(vec3(0.9, 0.84, 0.73) * (0.72 + 0.28 * s), normalize(n + vec3(0.0, 0.7, 0.2))), 1.0); }';
-    add(grid(30, 1, (u, v) => { const w = out(u); return [side * w * WIDE, rise(w) * v, LONG]; }), bound(EDGE, side), 0, book);
-    add(grid(1, 1, (u, v) => [side * WIDE, rise(1) * v, LONG - 2 * LONG * u]), bound(EDGE, side), 0, book);
-    const b = keep(new THREE.BoxGeometry(WIDE + 0.05, 0.036, 2 * LONG + 0.08, 1, 1, 1).translate(side * (WIDE + 0.05) / 2, -0.018, 0));
-    add(b, bound('float h(vec2 p){ return fract(sin(dot(p, vec2(12.9, 78.2))) * 43758.5); } void main(){ vec3 n = normalize(vN); gl_FragColor = vec4(lit(vec3(0.13, 0.42, 0.46) * (0.9 + 0.2 * h(floor(vP.xz * 90.0 + vP.y * 90.0))), n) * 1.1, 1.0); }', side), 0, book);
-  }
+  /* ── the book: two halves of its picture, hinged along the spine ── */
+  const book = new THREE.Group(), at0 = new THREE.Vector3(PX(GUTTER), PY(FRONT - 0.03), 0); book.position.copy(at0); mark.add(book);
+  const leaf = keep(new THREE.PlaneGeometry(1, 1, 24, 10)), pages = picture('dewey-book.webp'), G = n => n.toFixed(4);
+  for (const side of [-1, 1]) add(leaf, shader({
+    side: THREE.DoubleSide, depthWrite: true, uniforms: { uT, uVib, uFold, uHot, uLit, uBook: { value: pages }, uOpen: dog.uOpen },
+    vertexShader: RAIL + `uniform float uFold; varying vec2 vUv, vAll; void main(){
+      float x = ${side < 0 ? `uv.x * ${G((GUTTER - PAGES[0]) / PAGES[2])}` : `mix(${G((GUTTER - PAGES[0]) / PAGES[2])}, 1.0, uv.x)`};
+      vUv = vec2(x, 1.0 - uv.y); vAll = vec2(${G(PAGES[0])}, ${G(PAGES[1])}) + vUv * vec2(${G(PAGES[2])}, ${G(PAGES[3])});
+      float down = (vAll.y - ${G(BACK)}) / ${G(FRONT - BACK)};
+      vec3 p = vec3((vAll.x - 0.5) * ${SIZE}, (0.5 - vAll.y) * ${SIZE}, mix(${G(FAR)}, ${G(NEAR)}, down));
+      vec3 o = vec3(${G(PX(GUTTER))}, p.y, p.z), k = normalize(vec3(0.0, ${G(PY(FRONT) - PY(BACK))}, ${G(NEAR - FAR)})), v = p - o; float a = ${side}.0 * uFold * 1.52;
+      p = o + v * cos(a) + cross(k, v) * sin(a);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(shaken(flat_(p) - vec3(${[at0.x, at0.y, 0].map(G)})), 1.0); }`,
+    fragmentShader: `varying vec2 vUv, vAll; uniform sampler2D uBook, uOpen; uniform float uFold, uHot, uLit; void main(){
+      vec4 c = texture2D(uBook, vUv); if (c.a < 0.03) discard;
+      float page = smoothstep(0.55, 0.75, min(c.r, c.g)), early = 1.0 - smoothstep(0.2, 1.0, uLit);
+      if (gl_FrontFacing) {
+        float paw = smoothstep(0.15, 0.9, textureLod(uOpen, vAll - vec2(0.002, 0.014), 4.5).a) * smoothstep(0.5, 1.0, uLit);
+        c.rgb *= (1.0 - 0.55 * paw) * mix(1.0, 0.6, uFold);                                        // the shadow of his paws
+        c.rgb += vec3(1.0, 0.66, 0.26) * page * (0.14 * uHot + 0.3 * early * (1.0 - uFold));       // it glows before anything else does
+      } else c.rgb = vec3(0.1, 0.33, 0.37);
+      gl_FragColor = c; }`,
+  }), -0.2, book);
+  const shine = { uT, uA: { value: 0 } };                                       // light rising off the open pages
+  add(keep(new THREE.PlaneGeometry(2.6, 1.7).translate(PX(GUTTER), PY(0.86) + 0.8, -0.35)), shader({
+    blending: THREE.AdditiveBlending, uniforms: shine, vertexShader: 'varying vec2 vP; void main(){ vP = vec2(uv.x * 2.0 - 1.0, uv.y); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec2 vP; uniform float uT, uA; void main(){ float w = 0.3 + 0.5 * vP.y, x = vP.x / w, a = atan(vP.x, vP.y + 0.35);
+      float rays = 0.72 + 0.16 * sin(a * 23.0 + uT * 1.1) + 0.12 * sin(a * 41.0 - uT * 1.7), m = exp(-x * x * 1.6) * smoothstep(0.0, 0.06, vP.y) * exp(-vP.y * 2.6) * (1.0 - smoothstep(0.7, 1.0, vP.y)) * rays * uA;
+      gl_FragColor = vec4(1.0, 0.72, 0.34, m); }`,
+  }), -0.6);
+
+  add(keep(new THREE.PlaneGeometry(0.95, 0.2).translate(PX(0.43), PY(0.775), -0.3)), shader({                  // the dark under his chest
+    uniforms: { uLit }, vertexShader: 'varying vec2 vP; void main(){ vP = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'varying vec2 vP; uniform float uLit; void main(){ gl_FragColor = vec4(0.03, 0.045, 0.05, 0.85 * smoothstep(1.0, 0.45, length(vP)) * smoothstep(0.3, 0.7, uLit)); }',
+  }), -0.5);
 
   /* ── everything that comes out of the mouth is made pointing up, then turned to where he barks ── */
   const beam = new THREE.Group(); beam.position.set(MOUTH.x, MOUTH.y, 0.1); beam.rotation.z = AIM - Math.PI / 2; mark.add(beam);
@@ -204,26 +220,26 @@ export function createStage(canvas, { background = false } = {}) {
   });
 
   /* ── the pages that lift off the right-hand side ── */
-  const loose = keep(new THREE.PlaneGeometry(1, 1, 24, 12)), FROM = [BOOK.x + 0.5 * WIDE, BOOK.y + 0.14], LIPS = [PX(0.8), PY(0.47)];
+  const loose = keep(new THREE.PlaneGeometry(1, 1, 24, 12)), FROM = [PX(PAGE[0]), PY(PAGE[1])], LIPS = [PX(0.6), PY(0.27)];
   const sheets = Array.from({ length: SHEETS }, (_, k) => {
     const u = { uT, uP: { value: 0 } };
     return { u, mesh: add(loose, shader({
       uniforms: u, side: THREE.DoubleSide,
       vertexShader: `uniform float uP, uT; varying vec2 vUv; varying vec3 vN; void main(){ vUv = uv;
-          float g = smoothstep(0.0, 0.5, uP), lie = mix(${(TILT - 1.5708).toFixed(3)}, -0.1, g), a = (${AIM.toFixed(3)} + ${(k % 2 ? 0.16 : -0.1).toFixed(2)}) * g, turn = ${(k % 2 ? 0.5 : -0.35).toFixed(2)} * g * (1.0 - 0.6 * uP);
-          vec3 p = vec3(position.x * ${(WIDE * 0.9).toFixed(3)}, position.y * ${(LONG * 1.9).toFixed(3)}, 0.0) * mix(1.0, 0.8, g);
+          float g = smoothstep(0.0, 0.5, uP), lie = mix(-1.2, -0.1, g), a = (${AIM.toFixed(3)} + ${(k % 2 ? 0.16 : -0.1).toFixed(2)}) * g, turn = ${(k % 2 ? 0.5 : -0.35).toFixed(2)} * g * (1.0 - 0.6 * uP);
+          vec3 p = vec3(position.x * ${WIDE.toFixed(3)}, position.y * ${(LONG * 2.9).toFixed(3)}, 0.0) * mix(1.0, 0.8, g);
           float bend = p.x * 5.0 - uP * 11.0; p.z += (0.1 * sin(bend) + 0.09 * p.x * p.x * 4.0) * smoothstep(0.02, 0.4, uP);          // the paper ripples as it goes
           vec3 n = normalize(vec3(-0.5 * cos(bend) * smoothstep(0.02, 0.4, uP), 0.0, 1.0));
           float c = cos(lie), s = sin(lie); p.yz = vec2(p.y * c - p.z * s, p.y * s + p.z * c); n.yz = vec2(n.y * c - n.z * s, n.y * s + n.z * c);
           c = cos(turn); s = sin(turn); p.xz = vec2(p.x * c + p.z * s, -p.x * s + p.z * c); n.xz = vec2(n.x * c + n.z * s, -n.x * s + n.z * c);
           c = cos(a); s = sin(a); p.xy = vec2(p.x * c - p.y * s, p.x * s + p.y * c); vN = normalMatrix * n;
-          vec2 from = vec2(${FROM.map(x => x.toFixed(3))}), lips = vec2(${LIPS.map(x => x.toFixed(3))}) + vec2(0.3, 0.05), far = lips + 1.7 * vec2(${Math.cos(AIM).toFixed(3)}, ${Math.sin(AIM).toFixed(3)});
+          vec2 from = vec2(${FROM.map(x => x.toFixed(3))}), lips = vec2(${LIPS.map(x => x.toFixed(3))}) + vec2(0.3, 0.05), far = lips + 1.45 * vec2(${Math.cos(AIM).toFixed(3)}, ${Math.sin(AIM).toFixed(3)});
           vec2 at = mix(mix(from, from + vec2(0.45, 0.35), uP), mix(lips, far, uP), smoothstep(0.05, 0.75, uP));
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(p + vec3(at, 0.06 + 0.4 * sin(uP * 3.1416)), 1.0); }`,
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p + vec3(at, 0.2 + 0.35 * sin(uP * 3.1416)), 1.0); }`,
       fragmentShader: TEXT + `varying vec2 vUv; varying vec3 vN; uniform float uP, uT; void main(){
           float ink = print(vUv, ${k + 5}.0, smoothstep(0.2, 0.65, uP) * 1.6, uT), key = abs(dot(normalize(vN), normalize(vec3(-0.45, 0.8, 0.65))));
           float in_ = smoothstep(0.0, 0.06, uP), paper = in_ * 0.97 * (1.0 - smoothstep(0.24, 0.6, uP)), lines = in_ * (1.0 - smoothstep(0.66, 1.0, uP)), gold = smoothstep(0.2, 0.5, uP);
-          float a = max(paper, ink * lines * mix(0.6, 1.0, gold)); vec3 sheet = vec3(0.985, 0.95, 0.88) * (0.62 + 0.45 * key);
+          float a = max(paper, ink * lines * mix(0.6, 1.0, gold)); vec3 sheet = vec3(0.97, 0.915, 0.82) * (0.62 + 0.45 * key);
           gl_FragColor = vec4(mix(sheet, mix(vec3(0.3, 0.27, 0.24), vec3(0.97, 0.74, 0.3), gold), ink * mix(0.62, 1.0, gold)), a); }`,
     }), 3) };
   });
@@ -248,7 +264,7 @@ export function createStage(canvas, { background = false } = {}) {
   motes.frustumCulled = false; motes.renderOrder = 4; beam.add(motes);
 
   /* ── light, all of it behind him: the bark, a glow on every wave, a halo ── */
-  const mid = new THREE.Vector2(-MOUTH.x, -0.1 - MOUTH.y).rotateAround(new THREE.Vector2(), Math.PI / 2 - AIM);
+  const mid = new THREE.Vector2(0.05 - MOUTH.x, -0.1 - MOUTH.y).rotateAround(new THREE.Vector2(), Math.PI / 2 - AIM);
   const glowU = { uT, voice: { value: 0 }, halo: { value: 0 }, waves: { value: Array.from({ length: RINGS }, () => new THREE.Vector2()) } };
   const glow = add(keep(new THREE.PlaneGeometry(9, 9)), shader({
     blending: THREE.AdditiveBlending, uniforms: glowU,
@@ -295,7 +311,7 @@ export function createStage(canvas, { background = false } = {}) {
   function view(x, y, size) {
     const half = H / size;                                                 // world units above and below the middle
     camera.aspect = W / H; camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(half / CAM));
-    camera.setViewOffset(W, H, W / 2 - x, H / 2 - y + LIFT * size / 2, W, H);               // the vanishing point sits on the mark
+    camera.setViewOffset(W, H, W / 2 - x, H / 2 - y, W, H);               // the vanishing point sits on the mark
     px.value = size / 2 * renderer.getPixelRatio();
   }
   function resize() {
@@ -308,11 +324,11 @@ export function createStage(canvas, { background = false } = {}) {
   function draw(f) {
     const jaw = f.jaw, kick = f.kick || 0, flap = f.flap || 0;
     uT.value = f.t; uVib.value = f.vib || 0; uHot.value = f.hot || 0; flow.value = f.flow || 0; glowU.voice.value = f.voice || 0; glowU.halo.value = f.halo;
-    book.visible = f.book > 0.01; uFold.value = 1 - f.open; book.scale.setScalar(Math.max(0.01, f.book));
-    none2.value = smooth(0.3, 1, f.pop); dog.uJaw.value = jaw; dog.uFlap.value = flap; dog.uSway.value = (f.sway || 0) + 0.05 * flap; dog.uRise.value = -1.35 * (1 - f.pop);
-    fur.forEach(m => { m.visible = f.pop > 0.01; }); glasses.visible = f.pop > 0.01;
+    book.visible = f.book > 0.01; uFold.value = 1 - f.open; book.scale.setScalar(Math.max(0.01, f.book)); uLit.value = f.lit; shine.uA.value = f.shine || 0;
+    dog.uJaw.value = jaw; dog.uFlap.value = flap; dog.uSway.value = (f.sway || 0) + 0.04 * flap; dog.uWag.value = f.wag || 0; dog.uBreath.value = f.breath || 0;
+    fur.forEach(m => { m.visible = f.lit > 0.01; }); glasses.visible = f.lit > 0.3;
     turn.makeRotationFromEuler(angle.set(f.nod || 0, f.look || 0, 0.1 * kick + (f.tip || 0), 'YXZ')); dog.uHead.value.makeTranslation(neck.x - 0.02 * kick, neck.y, neck.z).multiply(turn).multiply(back0);
-    glasses.matrix.makeTranslation(0, dog.uRise.value, 0).multiply(dog.uHead.value); glasses.matrixWorldNeedsUpdate = true;
+    glasses.matrix.makeTranslation(0, dog.uBreath.value, 0).multiply(dog.uHead.value); glasses.matrixWorldNeedsUpdate = true;
     rings.forEach((r, i) => {
       const w = f.waves[i], on = !!w && w.a > 0.01;
       r.mesh.visible = on; glowU.waves.value[i].set(on ? w.R : 0, on ? w.a * (w.glow == null ? 1 : w.glow) : 0);
@@ -323,7 +339,7 @@ export function createStage(canvas, { background = false } = {}) {
     renderer.clear(); if (back) renderer.render(back, camera); renderer.render(scene, camera);
   }
   return {
-    view, resize, draw, bgU, renderer, MOUTH: { x: MOUTH.x, y: MOUTH.y + LIFT },
+    view, resize, draw, bgU, renderer, MOUTH,
     dispose() { trash.forEach(x => x.dispose()); renderer.dispose(); renderer.forceContextLoss(); },
   };
 }
@@ -355,16 +371,17 @@ export function createSplash(canvas, { from, to }) {
       return { R: (0.2 + (end - 0.2) * spring(s, 6.5, 9)) * (1 - 0.12 * breath), a: smooth(0, 0.12, s), amp: 0.05 * Math.exp(-2.6 * s) + 0.014 * breath, w: WIRE, hot: Math.exp(-3 * s) + 0.5 * breath, glow: Math.exp(-2 * s) + breath };
     }).concat(BARKS.map(at => ripple(t - at, 0.26)));
     const held = smooth(LAST, LAST + 0.07, t), big = Math.exp(-3 * Math.max(0, after)) * smooth(0, 0.06, after);
-    const jaw = Math.min(1.2, (t > LAST ? held * (1 - 0.8 * breath) : barking(t, BARKS)) + 0.3 * big), glance = smooth(1.12, 1.25, t) * (1 - smooth(1.4, 1.55, t));
+    const jaw = Math.min(1.2, (t > LAST ? held * (1 - smooth(0.35, 0.6, breath)) : barking(t, BARKS)) + 0.3 * big), glance = smooth(1.12, 1.25, t) * (1 - smooth(1.4, 1.55, t));
     const square = 1 - smooth(3.9, 5.1, t);                                  // seen at an angle, then squares up into the icon
     stage.draw({
       t, waves, jaw, voice: Math.min(1, voice) * 0.8 + breath * 0.5, vib: 0.006 * voice + 0.006 * breath, hot: 0.5 * Math.min(1, voice) + big,
       kick: (t > LAST ? Math.exp(-3 * (t - LAST)) * held : barking(t, BARKS)) - 0.9 * breath + 1.5 * big, flap: flapping(t, all) + 0.9 * Math.exp(-5 * Math.max(0, t - 1.1)) * smooth(1, 1.1, t) * Math.cos(12 * (t - 1.1)),
-      book: spring(t - 0.1, 7, 9), open: smooth(0.3, 0.95, t), pop: spring(t - 0.8, 6, 7.5), sway: 0.02 * Math.sin(t * 4) * square,
-nod: 0.16 * glance, tip: -0.14 * glance, look: -0.1 * glance,                // a glance at the book first
+      book: spring(t - 0.1, 7, 9), open: smooth(0.3, 0.95, t), lit: smooth(0.55, 1.5, t), shine: smooth(0.5, 0.9, t) * (0.95 - 0.7 * smooth(1.2, 2, t)) * (1 - smooth(4, 5, t)), sway: 0.016 * Math.sin(t * 4) * square,
+      wag: 0.3 * Math.sin(t * 13) * smooth(1.5, 1.9, t) * (1 - smooth(3.9, 5, t)), breath: -0.012 * breath + 0.01 * big,
+      nod: 0.16 * glance, tip: -0.14 * glance, look: -0.1 * glance,                // a glance at the book first
       halo: smooth(0.2, 1.2, t) * (1 - smooth(0, 0.5, after)), flow: smooth(1.6, 1.9, t) * (1 - smooth(4, 4.8, t)),
       sheets: Array.from({ length: SHEETS }, (_, k) => clamp((t - 1.5 - k * 0.42) / 1.5)),
-      rx: 0.06 * square, ry: square * (-0.2 + 0.26 * Math.sin(t * 0.9)), scale: 1 + 0.02 * voice - 0.05 * breath + 0.05 * big,
+      rx: 0.03 * square, ry: square * (-0.12 + 0.16 * Math.sin(t * 0.9)), scale: 1 + 0.02 * voice - 0.05 * breath + 0.05 * big,
     });
   }
   stage.resize(); renderAt(2.6); renderAt(0);                                  // compile every shader now, not mid-flight
@@ -399,12 +416,12 @@ export function createHero(canvas, { at, still }) {
     const said = t - n * PHRASE, voice = Math.min(1.2, struck(t, times)), later = struck(t, times.map(x => x + 0.16)), ease = smooth(0, 3, t), bark = barking(t, times);
     const waves = [{ R: R1, a: 1, amp: 0.022 * voice, w: WIRE, hot: 0.35 * voice, glow: 0.7 * voice }, { R: R2, a: 1, amp: 0.028 * Math.min(1.2, later), w: WIRE, hot: 0.35 * later, glow: 0.7 * later }]
       .concat(times.slice(-(RINGS - 2)).map(x => ripple(t - x - 0.3, R2 + 0.06, 1.05)));
-    const speaking = smooth(1.4, 1.7, said) * (1 - smooth(3.6, 4.6, said)), pant = smooth(4.2, 4.6, said) * (1 - smooth(7, 7.5, said)) * (0.9 + 0.1 * Math.sin(t * 11));      // he pants a little, then shuts it
+    const speaking = smooth(1.4, 1.7, said) * (1 - smooth(3.6, 4.6, said)), pant = smooth(4.3, 4.42, said) * (1 - smooth(7, 7.14, said)) * (0.88 + 0.12 * Math.sin(t * 11));      // he pants a little, then shuts it
     stage.draw({
-      t, waves, jaw: Math.max(lerp(1, pant, smooth(0.5, 1, t)), 1.1 * bark), kick: 0.8 * bark, flap: flapping(t, times), voice: 0.3 * speaking + 0.45 * voice, vib: 0.004 * voice, hot: 0.3 * voice, halo: ease, flow: speaking * 0.8,
-      book: 1, open: 1, pop: 1 + 0.006 * Math.sin(t * 2.4) * ease, nod: 0.03 * Math.sin(t * 1.1) * ease + lean.y * 0.8, look: 0.05 * Math.sin(t * 0.7) * ease + lean.x * 0.7, tip: 0.02 * Math.sin(t * 0.9) * ease, sway: 0.016 * Math.sin(t * 1.7) * ease,
+      t, waves, jaw: Math.max(lerp(1, pant, smooth(0.8, 0.92, t)), 1.1 * bark), kick: 0.8 * bark, flap: flapping(t, times), voice: 0.3 * speaking + 0.45 * voice, vib: 0.004 * voice, hot: 0.3 * voice, halo: ease, flow: speaking * 0.8,
+      book: 1, open: 1, lit: 1, shine: 0.16 * ease + 0.2 * speaking, breath: 0.006 * Math.sin(t * 2.4) * ease, wag: 0.26 * Math.sin(t * 12) * smooth(1.2, 1.6, said) * (1 - smooth(4.6, 6, said)), nod: 0.03 * Math.sin(t * 1.1) * ease + lean.y * 0.8, look: 0.05 * Math.sin(t * 0.7) * ease + lean.x * 0.7, tip: 0.02 * Math.sin(t * 0.9) * ease, sway: 0.016 * Math.sin(t * 1.7) * ease,
       sheets: Array.from({ length: SHEETS }, (_, k) => k < 4 ? clamp((said - 1.45 - k * 0.5) / 1.7) : 0),
-      rx: ease * (-0.06 + 0.03 * Math.sin(t * 0.6)) + lean.y, ry: ease * 0.16 * Math.sin(t * 0.42) + lean.x, scale: 1 + 0.012 * voice,
+      rx: ease * 0.02 * Math.sin(t * 0.6) + lean.y * 0.5, ry: ease * 0.1 * Math.sin(t * 0.42) + lean.x * 0.6, scale: 1 + 0.012 * voice,
     });
   }
   const fit = () => { if (!canvas.clientWidth) return; stage.resize(); const a = at(); stage.view(a.x, a.y, a.size); renderAt(t); };
