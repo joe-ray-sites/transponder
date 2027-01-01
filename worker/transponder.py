@@ -11,25 +11,30 @@ DATA is a checkout of the private library repo:
     books.json, items/<id>.json          written by the app
     photos/<id>/*                        written by the app
     results/<id>.json, audio/*           written here
-    usage.json                           written here: Google's limits, and how much of today's is used
+    usage.json                           written here: Google's limits, and how much of today's is used; and this month's Mac minutes
 A recording too long for today is published as far as it goes (stage "part"), and carries on by itself after Google's limit resets.
 The two sides never write the same file, so their commits never conflict.
 Needs only the standard library. GEMINI_API_KEY comes from the environment; it is never printed or stored.
 """
-import argparse, array, base64, concurrent.futures, datetime, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, array, base64, concurrent.futures, datetime, difflib, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.request, wave, zoneinfo
+
+import review
 
 MODEL = os.environ.get("TP_MODEL") or "gemini-3.8-flash-tts"
 URL = os.environ.get("TP_TTS_URL") or "https://generativelanguage.googleapis.com/v1beta/interactions"
 RATE = 24000
 CHUNK = 3000          # characters per request: about 200 s of speech, well under Google's 655 s ceiling. Google's free plan allows
                       # 10 requests a day, so this decides how many pages fit in one: ten book pages (21,000 characters) take 8
+SCRAP = 450
+MAC_MINUTES = 150     # GitHub's free plan has about 200 Mac minutes a month. The careful check stops here, so that plain reading never runs out
 PER_MINUTE, PER_DAY = 3, 10     # Google's free plan, until Google says otherwise
 GROUP = 3             # passages recorded together; the first group is published at once, so there is something to play within minutes
 RUNS = ((8, 17), (14, 17))      # when the library's workflow wakes by itself (UTC). Keep in step with its "schedule"
 PACIFIC = zoneinfo.ZoneInfo("America/Los_Angeles")      # Google's day ends at midnight there
 GAP = 0.45            # seconds of quiet between chunks (they always break between paragraphs or sentences)
 WORKERS = 3
+READER = 2            # raise it when the reader gets better: recordings still unfinished are then read again, from where the voice has got to
 
 VOICES = {"Zephyr": "Bright", "Puck": "Upbeat", "Charon": "Informative", "Kore": "Firm", "Fenrir": "Excitable", "Leda": "Youthful",
           "Orus": "Firm", "Aoede": "Breezy", "Callirrhoe": "Easy-going", "Autonoe": "Bright", "Enceladus": "Breathy", "Iapetus": "Clear",
@@ -79,7 +84,7 @@ class Allowance:
 
     def keep(self):
         if self.path:
-            save(self.path, {"day": self.day, "sent": self.sent, "limit": self.limit, "rate": self.rate, "at": now()})
+            save(self.path, {**(load(self.path, {}) or {}), "day": self.day, "sent": self.sent, "limit": self.limit, "rate": self.rate, "at": now()})
 
     def room(self):
         """How many more requests today allows."""
@@ -141,6 +146,17 @@ class Allowance:
 ALLOW = Allowance()
 
 
+def mac_used(data):
+    """Minutes of GitHub's Mac used this month."""
+    m = (load(os.path.join(data, "usage.json"), {}) or {}).get("mac") or {}
+    return m.get("minutes", 0) if m.get("month") == now()[:7] else 0
+
+
+def mac_spend(data, minutes):
+    path = os.path.join(data, "usage.json")
+    save(path, {**(load(path, {}) or {}), "mac": {"month": now()[:7], "minutes": round(mac_used(data) + minutes, 1)}})
+
+
 def load(path, default=None):
     try:
         with open(path, encoding="utf-8") as f:
@@ -183,6 +199,10 @@ def wants_reading(it, res):
     if it.get("text") or not it.get("photos"):
         return False
     if res.get("photoKey") == photo_key(it) and (res.get("paras") or res.get("stage") == "error"):
+        if res.get("stage") == "part" and res.get("script") and res.get("req") == it.get("req") and res.get("reader", 1) < READER:
+            return True                                                                           # read better now, and not all of it is recorded yet
+        if res.get("mixed") and it.get("req") and res.get("req") != it["req"]:                    # part old reading, part new. A fresh recording
+            return res.get("takeKey") != take_key(it, passages_of(it, res))                       # deserves the new one throughout; "Try now" carries on
         return bool(it.get("req")) and not res.get("paras") and res.get("req") != it.get("req")   # a retry
     return True
 
@@ -252,51 +272,129 @@ def drop(data, it, on):
 
 # ── photos -> words ─────────────────────────────────────────────────────────
 
-def join_pages(pages):
+def join_pages(pages, unknown=lambda words: words):
     paras = []
     for page in pages:
         for i, t in enumerate(page["paras"]):
             if i == 0 and page.get("open") and paras and not re.search(r"[.!?]['\")]*$", paras[-1]):
-                paras[-1] += t if paras[-1].endswith("—") else " " + t
+                split = re.search(r"([^\W\d_]+)-$", paras[-1]), re.match(r"[^\W\d_]+", t)
+                if all(split) and split[1].group()[0].islower() and not unknown([split[0].group(1) + split[1].group()]):
+                    paras[-1] = paras[-1][:-1] + t               # a word broken over two pages: con- templated
+                else:
+                    paras[-1] += t if paras[-1][-1] in "—-" else " " + t
             else:
                 paras.append(t)
     return paras
 
 
-def read(data, ocr, on):
-    for it in items(data):
-        res = result(data, it)
-        if not wants_reading(it, res):
-            continue
-        if cancelled(data, it, on):
-            drop(data, it, on)
-            continue
-        out = {"id": it["id"], "req": it.get("req"), "photoKey": photo_key(it), "at": now()}
-        paths = [os.path.join(data, p) for p in it["photos"]]
-        missing = [p for p in paths if not os.path.abspath(p).startswith(os.path.abspath(os.path.join(data, "photos")) + os.sep) or not os.path.isfile(p)]
-        if missing:
-            out.update(stage="error", error="Some of the photos didn’t arrive. Remove this capture and add the photos again.")
-        else:
-            run = subprocess.run([ocr] + paths, capture_output=True, text=True)
-            pages = json.loads(run.stdout) if run.returncode == 0 and run.stdout else []
-            for p in pages:
-                if p.get("error"):
-                    print("  vision:", p["file"], p["error"], file=sys.stderr)
-            paras = join_pages(pages)
-            out["pages"] = [{"file": p["file"], "folio": p.get("folio"), "words": sum(len(t.split()) for t in p["paras"])} for p in pages]
-            out["check"] = sorted({w for p in pages for w in p["check"]})
-            if paras:
-                out.update(stage="words", paras=paras)
-            elif not pages or any(p.get("error") for p in pages):
-                out.update(stage="error", error="The photos couldn’t be read. Try again, or retake them.")
-            else:
-                out.update(stage="error", error="No words were found in these photos. Try again closer, with more light.")
-        save(os.path.join(data, "results", it["id"] + ".json"), out)
-        print("read", it["id"], out["stage"], sum(len(t.split()) for t in out.get("paras", [])), "words")
+def look(ocr, path, work):
+    """One photo -> its pages. Each photo gets a program of its own: Apple's reader crashes now and then, and then only one has to go again."""
+    last = ""
+    for _ in range(3):
         try:
-            push(data, "Words: " + it["id"], on, it)
-        except Cancelled:
-            drop(data, it, on)
+            run = subprocess.run([ocr, path], capture_output=True, text=True, timeout=180, env=dict(os.environ, TP_WORK=work))
+            if run.returncode == 0:
+                return json.loads(run.stdout)
+            last = "the reader stopped (%d)" % run.returncode
+        except (subprocess.TimeoutExpired, ValueError) as e:
+            last = type(e).__name__
+        print("  vision:", os.path.basename(path), last, file=sys.stderr)
+    return [{"file": os.path.basename(path), "paras": [], "check": [], "lines": [], "open": False, "error": last}]
+
+
+def read(data, ocr, on):
+    todo = [it for it in items(data) if wants_reading(it, result(data, it))]
+    eyes = review.Setup() if todo and mac_used(data) < MAC_MINUTES else None                      # fetched while the photos are being read
+    began = time.time() - 60                                     # the machine was getting ready before this
+    try:
+        for it in todo:
+            if cancelled(data, it, on):
+                drop(data, it, on)
+                continue
+            out = read_item(data, it, result(data, it), ocr, eyes)
+            mac_spend(data, (time.time() - began) / 60)
+            began = time.time()
+            save(os.path.join(data, "results", it["id"] + ".json"), out)
+            print("read", it["id"], out["stage"], sum(len(t.split()) for t in out.get("paras", [])), "words,", len(out.get("fixes", [])), "put right")
+            try:
+                push(data, "Words: " + it["id"], on, it)
+            except Cancelled:
+                drop(data, it, on)
+    finally:
+        if eyes:
+            eyes.close()
+
+
+def read_item(data, it, res, ocr, eyes):
+    out = {"id": it["id"], "req": it.get("req"), "photoKey": photo_key(it), "reader": READER, "at": now()}
+    paths = [os.path.join(data, p) for p in it["photos"]]
+    if [p for p in paths if not os.path.abspath(p).startswith(os.path.abspath(os.path.join(data, "photos")) + os.sep) or not os.path.isfile(p)]:
+        return dict(out, stage="error", error="Some of the photos didn’t arrive. Remove this capture and add the photos again.")
+    with tempfile.TemporaryDirectory() as work:
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            pages = [p for one in pool.map(lambda n: look(ocr, paths[n], os.path.join(work, str(n))) if not os.makedirs(os.path.join(work, str(n))) else None, range(len(paths))) for p in one]
+        for p in pages:
+            if p.get("error"):
+                print("  vision:", p["file"], p["error"], file=sys.stderr)
+        unknown = lambda words: subprocess.run([ocr, "--unknown"] + words, capture_output=True, text=True, timeout=60).stdout.split()
+        ahead = still_to_record(it, res, pages)
+        fixes = eyes.review(ahead, unknown, min(60 + 20 * len(ahead), 420, (MAC_MINUTES - mac_used(data)) * 60)) if eyes else []
+        paras = join_pages(pages, unknown)
+    out["pages"] = [{"file": p["file"], "folio": p.get("folio"), "words": sum(len(t.split()) for t in p["paras"])} for p in pages]
+    out["check"] = sorted({w for p in pages for w in p["check"]})
+    if fixes:
+        out["fixes"] = fixes
+    if res.get("stage") == "part" and res.get("script") and res.get("req") == it.get("req"):
+        return carry_on(it, res, out, paras)
+    if paras:
+        return dict(out, stage="words", paras=paras)
+    if not pages or any(p.get("error") for p in pages):
+        return dict(out, stage="error", error="The photos couldn’t be read. Try again, or retake them.")
+    return dict(out, stage="error", error="No words were found in these photos. Try again closer, with more light.")
+
+
+def carry_on(it, res, out, paras):
+    """These pages were read again while their recording was only part done. What has been recorded stays, word for word; from where the
+    voice stopped, the new reading takes over."""
+    said = [" ".join(p) for p in res["script"]]
+    at = resume(" ".join(said), paras)
+    if at is None:                                               # no telling where the voice stopped: leave it all as it was
+        return dict(res, reader=READER)
+    cuts = [len(s) for _, s, _ in passages_of(it, res)[:res.get("made", 0)]]
+    if sum(cuts) != sum(map(len, res["script"])):
+        return dict(res, reader=READER)
+    new = dict(res, pages=out["pages"], check=out["check"], fixes=out.get("fixes", []), reader=READER, at=out["at"], paras=said + at, cuts=cuts, mixed=True)
+    parts = passages_of(it, new)
+    done = sum(len(p.split()) for p in said)
+    return dict(new, takeKey=take_key(it, parts), of=len(parts), share=round(done / max(1, done + sum(len(p.split()) for p in at)), 3))
+
+
+def still_to_record(it, res, pages):
+    """The pages worth checking closely: all of them, or, when part has been recorded already, those the voice hasn't got to."""
+    if not (res.get("stage") == "part" and res.get("script") and res.get("req") == it.get("req")):
+        return pages
+    left = resume(" ".join(" ".join(p) for p in res["script"]), join_pages(pages))
+    left = sum(len(p.split()) for p in left) if left is not None else 0
+    for n in range(len(pages), 0, -1):
+        if left <= 0:
+            return pages[n:]
+        left -= sum(len(p.split()) for p in pages[n - 1]["paras"])
+    return pages
+
+
+def resume(said, paras):
+    """The part of `paras` that comes after the words `said`, or None if the two can't be matched."""
+    key = lambda w: re.sub(r"[^\w]", "", w.replace("’", "'")).lower()
+    old = [key(w) for w in said.split()][-400:]
+    new = [(n, k, key(w)) for n, p in enumerate(paras) for k, w in enumerate(p.split())]
+    runs = [m for m in difflib.SequenceMatcher(None, old, [w for _, _, w in new], autojunk=False).get_matching_blocks() if m.size >= 4]
+    if not runs or sum(m.size for m in runs) < len(old) * 0.3 or runs[-1].a + runs[-1].size < len(old) - 30:
+        return None
+    end = runs[-1].b + runs[-1].size                             # rather a word or two said twice than one left out
+    if end >= len(new):
+        return []
+    n, k, _ = new[end]
+    return [" ".join(paras[n].split()[k:])] + paras[n + 1:]
 
 
 # ── words -> voice ──────────────────────────────────────────────────────────
@@ -314,27 +412,54 @@ def sentences(para):
     return parts + ([tail] if tail else [])
 
 
-def chunks(paras):
-    """[(first_sentence_index, [sentence, ...], text)]: whole paragraphs where they fit, else whole sentences."""
-    out, cur, size, idx, text = [], [], 0, 0, ""
+def chunks(paras, cuts=()):
+    """[(first_sentence_index, [sentence, ...], text)]: whole paragraphs where they fit, else whole sentences.
+    `cuts`: how many sentences each passage already recorded has. Those stay as they are, whatever follows them."""
+    out, cur, size, idx, text, done, cuts = [], [], 0, 0, "", len(cuts), list(cuts)
+    opens = {sum(map(len, paras[:n])) for n in range(len(paras))}        # sentences that begin a paragraph
     def close():
         nonlocal cur, size, text
         if cur:
             out.append((idx - len(cur), cur, text))
         cur, size, text = [], 0, ""
+    def full(more):
+        if not cuts:
+            return cur and size + more > CHUNK
+        if len(cur) < cuts[0]:
+            return False
+        cuts.pop(0)
+        return True
     for p in paras:
-        plen = sum(len(s) + 1 for s in p)
-        if cur and size + plen > CHUNK:
+        if full(sum(len(s) + 1 for s in p)):
             close()
         for k, s in enumerate(p):
-            if cur and size + len(s) > CHUNK:
+            if full(len(s)):
                 close()
             text += ("" if not text else "\n\n" if k == 0 else " ") + s
             cur.append(s)
             size += len(s) + 1
             idx += 1
     close()
+    if len(out) > done + 1 and len(out[-1][2]) < SCRAP:          # a few last words aren't worth one of the day's requests
+        (a, x, one), (b, y, two) = out[-2:]
+        out[-2:] = [(a, x + y, one + ("\n\n" if b in opens else " ") + two)]
     return out
+
+
+def split_up(paras):
+    return [sentences(re.sub(r"\s+", " ", p)) for p in paras]
+
+
+def passages_of(it, res):
+    """What is sent to Google for these words, a request each."""
+    if it.get("text"):
+        return chunks(split_up([p.strip() for p in re.split(r"\n\s*\n", it["text"]) if p.strip()]))
+    return chunks(split_up(res.get("paras") or []), res.get("cuts") or ())
+
+
+def take_key(it, parts):
+    """A take is one reading of one text in one voice."""
+    return hashlib.sha256("\0".join([MODEL, str(it.get("voice")), style_of(it)] + [t for _, _, t in parts]).encode()).hexdigest()[:16]
 
 
 def style_of(it):
@@ -521,23 +646,26 @@ def speak_item(data, it, res, folder, publish, check=lambda: None, passages=None
     voice, style = it.get("voice"), style_of(it)
     if voice not in VOICES:
         raise Stop("Choose a voice first.")
-    split = [sentences(re.sub(r"\s+", " ", p)) for p in paras]
-    parts, timed = chunks(split), {}
+    split = split_up(paras)
+    cuts = res.get("cuts") if not it.get("text") else None
+    parts, timed = passages_of(it, res), {}
     paths = [part_file(folder, voice, style, text) for _, _, text in parts]
     if passages is not None:
         passages[:] = paths
-    # A take is one reading of one text. Its name stays the same as it grows, so the app keeps your place in it.
-    key = hashlib.sha256("\0".join([MODEL, voice, style] + [t for _, _, t in parts]).encode()).hexdigest()[:16]
-    take = res["take"] if res.get("takeKey") == key and res.get("take") else re.sub(r"\D", "", str(it["req"]))[-14:]
+    key = take_key(it, parts)
+    same = res.get("takeKey") == key                             # its name stays the same as it grows, so the app keeps your place in it
+    take = res["take"] if same and res.get("take") else re.sub(r"\D", "", str(it["req"]))[-14:]
     whole_before = bool(res.get("audio")) and not res.get("share")   # an earlier complete recording stays until this one is complete
     words = [sum(len(s.split()) for s in sents) for _, sents, _ in parts]
     made = lambda: next((n for n, p in enumerate(paths) if not os.path.isfile(p)), len(paths))
-    state = {"res": res, "made": res.get("made", 0) if res.get("takeKey") == key else 0}
+    state = {"res": res, "made": res.get("made", 0) if same else 0}
 
     def show(**more):
         """Publish what is finished so far, without ever taking back something that could already be played."""
         n, old = made(), state["res"]
-        out = {k: old[k] for k in ("photoKey", "pages", "check", "script", "times", "audio", "duration", "voice", "model", "share") if k in old}
+        out = {k: old[k] for k in ("photoKey", "pages", "check", "script", "times", "audio", "duration", "voice", "model", "share", "reader", "fixes", "mixed") if k in old}
+        if cuts:
+            out["cuts"] = cuts
         out.update(id=it["id"], req=it["req"], at=now(), paras=paras, take=take, takeKey=key, made=max(n, state["made"]), of=len(parts), **more)
         if n == len(parts) or (n > state["made"] and not whole_before):
             full, times = join_parts(parts[:n], paths, timed)
@@ -552,7 +680,7 @@ def speak_item(data, it, res, folder, publish, check=lambda: None, passages=None
                        share=round(sum(words[:n]) / max(1, sum(words)), 3))
         if n == len(parts):
             out["stage"] = "done"
-            for k in ("share", "made", "of", "next", "take", "takeKey"):    # the next reading of these pages is a new take, under a new name
+            for k in ("share", "made", "of", "next", "take", "takeKey", "cuts"):    # the next reading of these pages is a new take, under a new name
                 out.pop(k, None)
         state["res"], state["made"] = out, max(n, state["made"])
         publish(out)
